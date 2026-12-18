@@ -172,11 +172,21 @@ class App(tk.Tk):
         super().__init__(); self.store=store; self.role=role; self.host_info=host_info; self.requests=[]
         try: self.store.prune_archive(3)
         except Exception: pass
-        self.title('Parking Manager · МФК «Россо Рива»'); self.geometry('1180x780'); self.minsize(850,600); self.configure(bg='#f3f5f8')
+        self.title('Parking Manager · МФК «Россо Рива»'); self.geometry('1180x780');
+        try:
+            self.app_icon=tk.PhotoImage(file=os.path.join(ASSET_DIR,'logo.png'))
+            self.iconphoto(True,self.app_icon)
+        except Exception: self.app_icon=None
+         self.minsize(850,600); self.configure(bg='#f3f5f8')
         self.style=ttk.Style(self); self.style.theme_use('clam'); self.style.configure('.',font=('Segoe UI',10),background='#f3f5f8',foreground='#263445'); self.style.configure('TFrame',background='#f3f5f8'); self.style.configure('TLabel',background='#f3f5f8',foreground='#263445'); self.style.configure('TButton',padding=8,background='#ffffff',foreground='#263445',bordercolor='#dce2ea'); self.style.map('TButton',background=[('active','#eaf0f6')]); self.style.configure('Title.TLabel',font=('Segoe UI',19,'bold'),background='#f3f5f8',foreground='#1f2d3d'); self.style.configure('Section.TLabel',font=('Segoe UI',10),background='#f3f5f8',foreground='#718096'); self.style.configure('Accent.TButton',padding=(12,9),font=('Segoe UI',10,'bold'),background='#2563a6',foreground='#ffffff'); self.style.map('Accent.TButton',background=[('active','#1d4f86')],foreground=[('active','#ffffff')]); self.style.configure('TCombobox',padding=6,fieldbackground='#ffffff',background='#ffffff',foreground='#263445'); self.style.configure('TEntry',padding=6,fieldbackground='#ffffff',foreground='#263445'); self.style.configure('TLabelframe',background='#ffffff',bordercolor='#dce2ea',relief='solid'); self.style.configure('TLabelframe.Label',background='#ffffff',foreground='#526174',font=('Segoe UI',9,'bold')); self.style.configure('Treeview',background='#ffffff',fieldbackground='#ffffff',foreground='#263445'); self.style.configure('Vertical.TScrollbar',background='#e7ebf0',troughcolor='#f3f5f8')
         self.build(); self.refresh(); self.after(3500,self.poll)
     def build(self):
-        top=ttk.Frame(self,padding=(18,14,18,12)); top.pack(fill='x'); brand=ttk.Frame(top); brand.pack(side='left'); ttk.Label(brand,text='PARKING MANAGER',style='Title.TLabel').pack(anchor='w'); ttk.Label(brand,text='МФК «Россо Рива» · управление парковкой',style='Section.TLabel').pack(anchor='w',pady=(2,0))
+        top=ttk.Frame(self,padding=(18,10,18,10)); top.pack(fill='x')
+        try:
+            self.brand_logo=tk.PhotoImage(file=os.path.join(ASSET_DIR,'logo.png'))
+            ttk.Label(top,image=self.brand_logo).pack(side='left',padx=(0,12))
+        except Exception: self.brand_logo=None
+        brand=ttk.Frame(top); brand.pack(side='left'); ttk.Label(brand,text='PARKING MANAGER',style='Title.TLabel').pack(anchor='w'); ttk.Label(brand,text='МФК «Россо Рива» · управление парковкой',style='Section.TLabel').pack(anchor='w',pady=(2,0))
         self.conn_label=ttk.Label(top,text=('● СЕРВЕР · '+self.host_info) if self.role=='host' else '● КЛИЕНТ · подключён'); self.conn_label.pack(side='right',padx=8)
         controls=ttk.Frame(self,padding=(18,4,18,12)); controls.pack(fill='x')
         filters=ttk.LabelFrame(controls,text='Фильтры и поиск',padding=(10,8)); filters.pack(side='left',fill='x',expand=True)
