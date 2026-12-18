@@ -1,5 +1,5 @@
 #define MyAppName "Parking Manager"
-#define MyAppVersion "1.1.2"
+#define MyAppVersion "1.1.3"
 #define MyAppExeName "ParkingManager.exe"
 [Setup]
 AppId={{B1E2D43B-6D55-4E9D-9F70-6C7A7A0A1D11}
