@@ -23,7 +23,7 @@ jobs:
       - name: Build standalone EXE
         shell: pwsh
         run: |
-          $args = @('--noconfirm','--clean','--onefile','--windowed','--name','ParkingManager','--collect-all','keyring')
+          $args = @('--noconfirm','--clean','--onefile','--windowed','--name','ParkingManager','--collect-all','keyring','--icon','assets/logo.ico')
           if (Test-Path 'assets') { $args += @('--add-data','assets;assets') }
           $args += 'parking_manager.py'
           python -m PyInstaller @args
