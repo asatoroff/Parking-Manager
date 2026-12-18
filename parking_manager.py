@@ -1,4 +1,4 @@
-import json, os, sys, uuid, socket, sqlite3, threading, urllib.request, secrets
+import json, os, sys, uuid, socket, sqlite3, threading, urllib.request, urllib.error, secrets, subprocess, tempfile
 import keyring
 from mail_service import MailReceiver, SERVICE_NAME
 from datetime import date, datetime, timedelta
@@ -19,6 +19,8 @@ DB_PATH=os.path.join(DATA_DIR,'parking_data.sqlite3')
 CONFIG_PATH=os.path.join(USER_CONFIG_DIR,'client_config.json')
 RESOURCE_DIR=getattr(sys,'_MEIPASS',APP_DIR); ASSET_DIR=os.path.join(RESOURCE_DIR,'assets')
 PORT=8765
+APP_VERSION='1.1.2'
+GITHUB_RELEASE_API='https://api.github.com/repos/asatoroff/Parking-Manager/releases/latest'
 
 class Store:
     def __init__(self,path):
@@ -179,7 +181,7 @@ class App(tk.Tk):
         except Exception: self.app_icon=None
         self.minsize(850,600); self.configure(bg='#f3f5f8')
         self.style=ttk.Style(self); self.style.theme_use('clam'); self.style.configure('.',font=('Segoe UI',10),background='#f3f5f8',foreground='#263445'); self.style.configure('TFrame',background='#f3f5f8'); self.style.configure('TLabel',background='#f3f5f8',foreground='#263445'); self.style.configure('TButton',padding=8,background='#ffffff',foreground='#263445',bordercolor='#dce2ea'); self.style.map('TButton',background=[('active','#eaf0f6')]); self.style.configure('Title.TLabel',font=('Segoe UI',19,'bold'),background='#f3f5f8',foreground='#1f2d3d'); self.style.configure('Section.TLabel',font=('Segoe UI',10),background='#f3f5f8',foreground='#718096'); self.style.configure('Accent.TButton',padding=(12,9),font=('Segoe UI',10,'bold'),background='#2563a6',foreground='#ffffff'); self.style.map('Accent.TButton',background=[('active','#1d4f86')],foreground=[('active','#ffffff')]); self.style.configure('TCombobox',padding=6,fieldbackground='#ffffff',background='#ffffff',foreground='#263445'); self.style.configure('TEntry',padding=6,fieldbackground='#ffffff',foreground='#263445'); self.style.configure('TLabelframe',background='#ffffff',bordercolor='#dce2ea',relief='solid'); self.style.configure('TLabelframe.Label',background='#ffffff',foreground='#526174',font=('Segoe UI',9,'bold')); self.style.configure('Treeview',background='#ffffff',fieldbackground='#ffffff',foreground='#263445'); self.style.configure('Vertical.TScrollbar',background='#e7ebf0',troughcolor='#f3f5f8')
-        self.build(); self.refresh(); self.after(3500,self.poll)
+        self.build(); self.refresh(); self.after(3500,self.poll); self.after(8000,lambda:self.check_for_updates(silent=True))
     def build(self):
         top=ttk.Frame(self,padding=(18,10,18,10)); top.pack(fill='x')
         try:
@@ -195,7 +197,7 @@ class App(tk.Tk):
         self.plate_search=tk.StringVar(); ttk.Label(filters,text='Госномер').grid(row=0,column=4,sticky='w',padx=(0,5)); plate_entry=ttk.Entry(filters,textvariable=self.plate_search,width=16); plate_entry.grid(row=0,column=5,sticky='w',padx=(0,12)); plate_entry.bind('<Escape>',lambda e:self.plate_search.set(''))
         self.company_filter=tk.StringVar(value='Все компании'); ttk.Label(filters,text='Компания').grid(row=1,column=0,sticky='w',padx=(0,5),pady=(8,0)); self.company_combo=ttk.Combobox(filters,textvariable=self.company_filter,values=['Все компании'],state='readonly',width=25); self.company_combo.grid(row=1,column=1,columnspan=2,sticky='w',pady=(8,0)); self.company_combo.bind('<<ComboboxSelected>>',lambda e:self.render())
         self.search=tk.StringVar(); ttk.Label(filters,text='ФИО / место').grid(row=1,column=3,sticky='e',padx=(8,5),pady=(8,0)); general_entry=ttk.Entry(filters,textvariable=self.search,width=24); general_entry.grid(row=1,column=4,columnspan=2,sticky='ew',pady=(8,0)); general_entry.bind('<Escape>',lambda e:self.search.set('')); filters.columnconfigure(5,weight=1)
-        actions=ttk.Frame(controls); actions.pack(side='right',padx=(12,0),fill='y'); ttk.Button(actions,text='＋ Добавить заявку',style='Accent.TButton',command=lambda:RequestDialog(self,spot=1 if self.floor.get()!='−2 этаж' else 112)).pack(fill='x',pady=(0,7))
+        actions=ttk.Frame(controls); actions.pack(side='right',padx=(12,0),fill='y'); ttk.Button(actions,text='↻ Проверить обновления',command=lambda:self.check_for_updates(silent=False)).pack(fill='x',pady=(0,7)); ttk.Button(actions,text='＋ Добавить заявку',style='Accent.TButton',command=lambda:RequestDialog(self,spot=1 if self.floor.get()!='−2 этаж' else 112)).pack(fill='x',pady=(0,7))
         ttk.Button(actions,text='✓ Закрыть текущие заявки',command=self.close_current_requests).pack(fill='x',pady=(0,7))
         if self.role == 'host':
             self.mail_check_button=ttk.Button(actions,text='↻ Проверить почту',command=self.mail_check_now); self.mail_check_button.pack(fill='x',pady=(0,7)); ttk.Button(actions,text='✉ Настройки почты',command=self.mail_settings).pack(fill='x')
@@ -330,6 +332,50 @@ class App(tk.Tk):
                 widget.bind('<Button-1>',lambda e,cb=callback:cb())
                 widget.configure(cursor='hand2')
         self.summary.configure(text=f'Мест с заявками: {len(groups)} · заявок: {sum(map(len,groups.values()))} · свободные места скрыты')
+
+
+    @staticmethod
+    def _version_tuple(value):
+        try: return tuple(int(part) for part in str(value).strip().lstrip('v').split('.'))
+        except Exception: return (0,)
+
+    def check_for_updates(self, silent=False):
+        if sys.platform != 'win32':
+            if not silent: messagebox.showinfo('Обновления', 'Автоматическая установка обновлений доступна в Windows.')
+            return
+        def worker():
+            try:
+                req=urllib.request.Request(GITHUB_RELEASE_API,headers={'User-Agent':'ParkingManager-Updater','Accept':'application/vnd.github+json'})
+                with urllib.request.urlopen(req,timeout=15) as response:
+                    release=json.loads(response.read().decode('utf-8'))
+                latest=str(release.get('tag_name','')).lstrip('v')
+                if not latest or self._version_tuple(latest) <= self._version_tuple(APP_VERSION):
+                    if not silent: self.after(0,lambda:messagebox.showinfo('Обновления',f'Установлена актуальная версия {APP_VERSION}.',parent=self))
+                    return
+                assets=release.get('assets',[])
+                asset=next((a for a in assets if a.get('name')=='ParkingManager-Setup.exe'),None)
+                if not asset: raise RuntimeError('В релизе нет установщика ParkingManager-Setup.exe')
+                def ask():
+                    if not messagebox.askyesno('Доступно обновление',f'Доступна версия {latest}. Установлена версия {APP_VERSION}.\\n\\nСкачать и установить обновление сейчас?',parent=self): return
+                    threading.Thread(target=self._download_and_install_update,args=(asset['browser_download_url'],latest),daemon=True).start()
+                self.after(0,ask)
+            except Exception as exc:
+                if not silent: self.after(0,lambda:messagebox.showwarning('Проверка обновлений',str(exc),parent=self))
+
+        threading.Thread(target=worker,daemon=True).start()
+
+    def _download_and_install_update(self, url, version):
+        try:
+            request=urllib.request.Request(url,headers={'User-Agent':'ParkingManager-Updater'})
+            with urllib.request.urlopen(request,timeout=60) as response:
+                data=response.read()
+            if not data or len(data)<1024*100: raise RuntimeError('Скачанный установщик выглядит неполным.')
+            installer=os.path.join(tempfile.gettempdir(),f'ParkingManager-Setup-{version}.exe')
+            with open(installer,'wb') as output: output.write(data)
+            subprocess.Popen([installer,'/CLOSEAPPLICATIONS','/RESTARTAPPLICATIONS'])
+            self.after(0,self.destroy)
+        except Exception as exc:
+            self.after(0,lambda:messagebox.showerror('Установка обновления',str(exc),parent=self))
 
     def close_current_requests(self):
         day=self.current()
