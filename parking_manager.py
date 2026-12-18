@@ -196,6 +196,7 @@ class App(tk.Tk):
         self.company_filter=tk.StringVar(value='Все компании'); ttk.Label(filters,text='Компания').grid(row=1,column=0,sticky='w',padx=(0,5),pady=(8,0)); self.company_combo=ttk.Combobox(filters,textvariable=self.company_filter,values=['Все компании'],state='readonly',width=25); self.company_combo.grid(row=1,column=1,columnspan=2,sticky='w',pady=(8,0)); self.company_combo.bind('<<ComboboxSelected>>',lambda e:self.render())
         self.search=tk.StringVar(); ttk.Label(filters,text='ФИО / место').grid(row=1,column=3,sticky='e',padx=(8,5),pady=(8,0)); general_entry=ttk.Entry(filters,textvariable=self.search,width=24); general_entry.grid(row=1,column=4,columnspan=2,sticky='ew',pady=(8,0)); general_entry.bind('<Escape>',lambda e:self.search.set('')); filters.columnconfigure(5,weight=1)
         actions=ttk.Frame(controls); actions.pack(side='right',padx=(12,0),fill='y'); ttk.Button(actions,text='＋ Добавить заявку',style='Accent.TButton',command=lambda:RequestDialog(self,spot=1 if self.floor.get()!='−2 этаж' else 112)).pack(fill='x',pady=(0,7))
+        ttk.Button(actions,text='✓ Закрыть текущие заявки',command=self.close_current_requests).pack(fill='x',pady=(0,7))
         if self.role == 'host':
             self.mail_check_button=ttk.Button(actions,text='↻ Проверить почту',command=self.mail_check_now); self.mail_check_button.pack(fill='x',pady=(0,7)); ttk.Button(actions,text='✉ Настройки почты',command=self.mail_settings).pack(fill='x')
         legend=ttk.Frame(self,padding=(14,0,14,10)); legend.pack(fill='x')
@@ -311,7 +312,8 @@ class App(tk.Tk):
             number=tk.Label(card,text=f'№ {n}',bg='#ffffff',fg='#1f2d3d',font=('Segoe UI',20,'bold'),anchor='w')
             number.pack(fill='x',padx=12,pady=(7,1))
             display=rs[0]
-            company=str(display.get('company','')).strip() or 'Компания не указана'
+            company=str(display.get('company_short') or display.get('company','')).strip() or 'Компания не указана'
+            company=company if len(company)<=24 else company[:21].rstrip()+'…'
             car=str(display.get('car','')).strip() or 'Автомобиль не указан'
             plate=str(display.get('plate','')).strip() or 'Номер не указан'
             for value in (company,car,plate):
@@ -328,6 +330,21 @@ class App(tk.Tk):
                 widget.bind('<Button-1>',lambda e,cb=callback:cb())
                 widget.configure(cursor='hand2')
         self.summary.configure(text=f'Мест с заявками: {len(groups)} · заявок: {sum(map(len,groups.values()))} · свободные места скрыты')
+
+    def close_current_requests(self):
+        day=self.current()
+        current=[r for r in self.requests if self.active(r) and r.get('from','')<=day<=r.get('to','')]
+        if not current:
+            messagebox.showinfo('Закрытие заявок','На выбранную дату нет открытых заявок.',parent=self); return
+        if not messagebox.askyesno('Закрыть текущие заявки',f'Закрыть все {len(current)} заявок на дату {day}? Они исчезнут со схемы, но останутся в архиве.',parent=self): return
+        try:
+            stamp=datetime.now().isoformat(timespec='seconds')
+            for r in current:
+                r['closed_at']=stamp; r['closed_by_action']=True
+                self.store.save(r)
+            self.refresh()
+            messagebox.showinfo('Готово',f'Закрыто заявок: {len(current)}',parent=self)
+        except Exception as e: messagebox.showerror('Ошибка',str(e),parent=self)
 
     def details(self,n,rs):
         win=tk.Toplevel(self); win.title(f'Заявка · машиноместо № {n}'); win.geometry('560x500'); win.minsize(500,420); win.configure(bg='#f3f5f8')
