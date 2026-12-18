@@ -199,6 +199,7 @@ class App(tk.Tk):
         self.search=tk.StringVar(); ttk.Label(filters,text='ФИО / место').grid(row=1,column=3,sticky='e',padx=(8,5),pady=(8,0)); general_entry=ttk.Entry(filters,textvariable=self.search,width=24); general_entry.grid(row=1,column=4,columnspan=2,sticky='ew',pady=(8,0)); general_entry.bind('<Escape>',lambda e:self.search.set('')); filters.columnconfigure(5,weight=1)
         actions=ttk.Frame(controls); actions.pack(side='right',padx=(12,0),fill='y'); ttk.Button(actions,text='↻ Проверить обновления',command=lambda:self.check_for_updates(silent=False)).pack(fill='x',pady=(0,7)); ttk.Button(actions,text='＋ Добавить заявку',style='Accent.TButton',command=lambda:RequestDialog(self,spot=1 if self.floor.get()!='−2 этаж' else 112)).pack(fill='x',pady=(0,7))
         ttk.Button(actions,text='✓ Закрыть текущие заявки',command=self.close_current_requests).pack(fill='x',pady=(0,7))
+        ttk.Button(actions,text='↶ Восстановить закрытые за день',command=self.restore_closed_requests).pack(fill='x',pady=(0,7))
         if self.role == 'host':
             self.mail_check_button=ttk.Button(actions,text='↻ Проверить почту',command=self.mail_check_now); self.mail_check_button.pack(fill='x',pady=(0,7)); ttk.Button(actions,text='✉ Настройки почты',command=self.mail_settings).pack(fill='x')
         legend=ttk.Frame(self,padding=(14,0,14,10)); legend.pack(fill='x')
@@ -247,8 +248,7 @@ class App(tk.Tk):
         def worker():
             result=self.mail_receiver.check()
             try:
-                self.after(0,lambda:self._mail_check_finished(result,manual))
-            except Exception:
+                self.after(0,lambda:self._mail_check_finished(result,manual))            except Exception:
                 pass
         threading.Thread(target=worker,daemon=True).start()
     def _mail_check_finished(self, result, manual=True):
@@ -391,6 +391,51 @@ class App(tk.Tk):
             self.refresh()
             messagebox.showinfo('Готово',f'Закрыто заявок: {len(current)}',parent=self)
         except Exception as e: messagebox.showerror('Ошибка',str(e),parent=self)
+
+    def restore_closed_requests(self):
+        day=self.current()
+        closed=[
+            r for r in self.requests
+            if r.get('closed_at')
+            and r.get('closed_by_action')
+            and r.get('from','')<=day<=r.get('to','')
+        ]
+        if not closed:
+            messagebox.showinfo('Восстановление заявок',f'На дату {day} нет закрытых заявок для восстановления.',parent=self)
+            return
+
+        conflicts=[]
+        closed_ids={r.get('id') for r in closed}
+        for item in closed:
+            try:
+                spot=int(item.get('spot',0))
+            except (TypeError,ValueError):
+                continue
+            for other in self.requests:
+                if other.get('id') in closed_ids or other.get('closed_at'):
+                    continue
+                try:
+                    same_spot=int(other.get('spot',0))==spot
+                except (TypeError,ValueError):
+                    same_spot=False
+                if same_spot and other.get('from','')<=item.get('to','') and other.get('to','')>=item.get('from',''):
+                    conflicts.append((item,other))
+                    break
+
+        message=f'Найдено закрытых заявок на дату {day}: {len(closed)}.\\n\\nВосстановить их?'
+        if conflicts:
+            message+=f'\\n\\nВнимание: у {len(conflicts)} заявок обнаружены пересечения с другими активными заявками. После восстановления они будут отмечены как конфликт.'
+        if not messagebox.askyesno('Восстановить закрытые заявки',message,parent=self):
+            return
+        try:
+            for item in closed:
+                item.pop('closed_at',None)
+                item.pop('closed_by_action',None)
+                self.store.save(item)
+            self.refresh()
+            messagebox.showinfo('Восстановление заявок',f'Восстановлено заявок: {len(closed)}.',parent=self)
+        except Exception as e:
+            messagebox.showerror('Ошибка восстановления',str(e),parent=self)
 
     def details(self,n,rs):
         win=tk.Toplevel(self); win.title(f'Заявка · машиноместо № {n}'); win.geometry('560x500'); win.minsize(500,420); win.configure(bg='#f3f5f8')
