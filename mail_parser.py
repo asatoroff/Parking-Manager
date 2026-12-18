@@ -138,14 +138,26 @@ def parse_individual(subject: str, plain: str, html: str = "", received: str = "
     text = re.sub(r"<[^>]+>", " ", html) if html else plain
     text = _clean(re.sub(r"&nbsp;|&#160;", " ", text, flags=re.I))
     year = _year_hint(subject, plain, html, received)
-    dmatch = re.search(r"(\d{1,2})[.]\s*(\d{1,2})[.]\s*(20\d{2})", subject + " " + text)
-    if dmatch:
+    # Дата заявки должна быть явно указана в письме. Дата получения письма
+    # не является датой парковки: иначе старые письма массово попадали бы на сегодня.
+    date_text = subject + " " + text
+    date_matches = list(re.finditer(r"(?<!\d)(\d{1,2})[.]\s*(\d{1,2})[.]\s*(20\d{2})(?!\d)", date_text))
+    parsed_dates = []
+    for match in date_matches:
         try:
-            start = date(int(dmatch.group(3)), int(dmatch.group(2)), int(dmatch.group(1)))
+            parsed_dates.append(date(int(match.group(3)), int(match.group(2)), int(match.group(1))))
         except ValueError:
-            return []
-    else:
-        start = None
+            continue
+    if not parsed_dates:
+        return []
+    start = parsed_dates[0]
+    end = start
+    if len(parsed_dates) >= 2:
+        between = date_text[date_matches[0].end():date_matches[1].start()].lower()
+        if re.search(r"\\b(по|до|—|–|-)\\b|\\bпо\\s*$", between) or re.search(r"с\\s*$", date_text[:date_matches[0].start()].lower()):
+            end = parsed_dates[1]
+    if end < start:
+        start, end = end, start
     floor_match = re.search(r"(-1|-2)\s*этаж", text, re.I)
     spot_match = re.search(r"место\s*(?:№|#)?\s*(\d{1,3})", text, re.I)
     if not spot_match:
@@ -169,9 +181,7 @@ def parse_individual(subject: str, plain: str, html: str = "", received: str = "
     sender_name = _clean(person_match.group(1)) if person_match else ""
     company_match = re.search(r"(?:АО|ООО|ПАО)\s*[«\"]?([^\n,]+)", text, re.I)
     company = _clean(company_match.group(0)) if company_match else ""
-    if not start:
-        start = date.today()
-    return [{"spot": spot, "from": start.isoformat(), "to": start.isoformat(),
+    return [{"spot": spot, "from": start.isoformat(), "to": end.isoformat(),
              "person": sender_name, "company": company, "plate": plate,
              "car": make, "kind": "Индивидуальная из письма"}]
 
