@@ -193,7 +193,7 @@ class App(tk.Tk):
     def current(self):
         try: return date.fromisoformat(self.day.get()).isoformat()
         except Exception: return date.today().isoformat()
-    def active(self,r): return r.get('from','')<=self.current()<=r.get('to','')
+    def active(self,r): return not r.get('closed_at') and r.get('from','')<=self.current()<=r.get('to','')
     @staticmethod
     def normalize_plate(value):
         text=''.join(ch for ch in str(value).upper() if ch.isalnum())
@@ -213,25 +213,75 @@ class App(tk.Tk):
             if not self.active(r): continue
             n=int(r.get('spot',0)); f='−1 этаж' if n<=111 else '−2 этаж'
             if self.floor.get()!='Все этажи' and self.floor.get()!=f: continue
-            if q and not any(q in str(r.get(k,'')).lower() for k in ('spot','person','plate','company')): continue
+            if q and not any(q in str(r.get(k,'')).lower() for k in ('spot','person','plate','company','car')): continue
             if plate_q and plate_q not in self.normalize_plate(r.get('plate','')): continue
             selected_company=self.company_filter.get() if hasattr(self,'company_filter') else 'Все компании'
             if selected_company!='Все компании' and str(r.get('company','')).strip()!=selected_company: continue
             groups.setdefault(n,[]).append(r)
-        for col in range(6): self.gridframe.columnconfigure(col,weight=1)
+        columns=5
+        for col in range(columns): self.gridframe.columnconfigure(col,weight=1)
         if not groups:
-            ttk.Label(self.gridframe,text='На выбранную дату заявок не найдено.',font=('Segoe UI',14)).grid(row=0,column=0,sticky='w',pady=30); self.summary.configure(text='Мест с заявками: 0 · свободные места скрыты'); return
+            ttk.Label(self.gridframe,text='На выбранную дату заявок не найдено.',font=('Segoe UI',14)).grid(row=0,column=0,sticky='w',pady=30)
+            self.summary.configure(text='Мест с заявками: 0 · свободные места скрыты')
+            return
         for i,(n,rs) in enumerate(sorted(groups.items())):
-            conflict=len(rs)>1; arrived=any(self.arrived(r) for r in rs); color='#bd4652' if conflict else '#d4a72c' if arrived else '#238b62'
-            txt=str(n)
-            tk.Button(self.gridframe,text=txt,bg=color,fg='white',activebackground=color,activeforeground='white',relief='flat',font=('Segoe UI',10,'bold'),justify='left',anchor='w',padx=12,pady=12,wraplength=180,command=lambda x=n,y=rs:self.details(x,y)).grid(row=i//6,column=i%6,sticky='nsew',padx=5,pady=5,ipadx=4,ipady=6)
+            conflict=len(rs)>1; arrived=any(self.arrived(r) for r in rs)
+            color='#a83f4b' if conflict else '#b88925' if arrived else '#247b60'
+            card=tk.Frame(self.gridframe,bg=color,width=190,height=124,highlightthickness=1,highlightbackground='#526273')
+            card.grid(row=i//columns,column=i%columns,padx=7,pady=7,sticky='n')
+            card.grid_propagate(False)
+            number=tk.Label(card,text=f'№ {n}',bg=color,fg='white',font=('Segoe UI',20,'bold'),anchor='w')
+            number.pack(fill='x',padx=12,pady=(8,1))
+            display=rs[0]
+            company=str(display.get('company','')).strip() or 'Компания не указана'
+            car=str(display.get('car','')).strip() or 'Автомобиль не указан'
+            plate=str(display.get('plate','')).strip() or 'Номер не указан'
+            for value in (company,car,plate):
+                label=tk.Label(card,text=value,bg=color,fg='#f3f6f8',font=('Segoe UI',9),anchor='w',justify='left')
+                label.pack(fill='x',padx=12)
+            if conflict:
+                badge=tk.Label(card,text='КОНФЛИКТ',bg=color,fg='#fff0f0',font=('Segoe UI',8,'bold'))
+                badge.place(relx=1.0,rely=1.0,x=-8,y=-5,anchor='se')
+            elif arrived:
+                badge=tk.Label(card,text='ПРИЕХАЛ',bg=color,fg='#fff5d8',font=('Segoe UI',8,'bold'))
+                badge.place(relx=1.0,rely=1.0,x=-8,y=-5,anchor='se')
+            callback=lambda x=n,y=rs:self.details(x,y)
+            for widget in (card,*card.winfo_children()):
+                widget.bind('<Button-1>',lambda e,cb=callback:cb())
+                widget.configure(cursor='hand2')
         self.summary.configure(text=f'Мест с заявками: {len(groups)} · заявок: {sum(map(len,groups.values()))} · свободные места скрыты')
+
     def details(self,n,rs):
-        win=tk.Toplevel(self); win.title(f'Парковочное место {n}'); win.geometry('520x520'); frm=ttk.Frame(win,padding=16); frm.pack(fill='both',expand=True); ttk.Label(frm,text=f'Парковочное место {n}',style='Title.TLabel').pack(anchor='w',pady=(0,12))
+        win=tk.Toplevel(self); win.title(f'Заявка · машиноместо № {n}'); win.geometry('560x500'); win.minsize(500,420)
+        frm=ttk.Frame(win,padding=20); frm.pack(fill='both',expand=True)
+        ttk.Label(frm,text=f'№ {n}',style='Title.TLabel').pack(anchor='w',pady=(0,14))
         for r in rs:
-            arrived=self.arrived(r); box=ttk.LabelFrame(frm,text='Заявка',padding=10); box.pack(fill='x',pady=5)
-            ttk.Label(box,text=f"Машиноместо: {n}\nГосномер автомобиля: {r.get('plate','')}\nКомпания: {r.get('company','')}",justify='left').pack(anchor='w')
-            row=ttk.Frame(box); row.pack(fill='x',pady=(8,0)); ttk.Button(row,text='Отметить приезд' if not arrived else 'Отменить приезд',command=lambda x=r:self.arrival(x,win)).pack(side='left'); ttk.Button(row,text='Изменить',command=lambda x=r:RequestDialog(self,x)).pack(side='left',padx=6)
+            arrived=self.arrived(r); box=ttk.LabelFrame(frm,text='Информация о заявке',padding=14); box.pack(fill='x',pady=6)
+            person=str(r.get('person','')).strip()
+            surname=person.split()[0] if person else 'Не указана'
+            ttk.Label(box,text=f"Машиноместо: № {n}\nМарка автомобиля: {r.get('car','Не указана')}\nКомпания: {r.get('company','Не указана')}\nФамилия водителя: {surname}\nГосномер: {r.get('plate','')}\nПериод: {r.get('from','')} — {r.get('to','')}",justify='left').pack(anchor='w')
+            row=ttk.Frame(box); row.pack(fill='x',pady=(12,0))
+            ttk.Button(row,text='Отметить приезд' if not arrived else 'Отменить приезд',command=lambda x=r:self.arrival(x,win)).pack(side='left')
+            ttk.Button(row,text='Изменить',command=lambda x=r:RequestDialog(self,x)).pack(side='left',padx=6)
+            ttk.Button(row,text='Закрыть заявку',command=lambda x=r:self.close_request(x,win)).pack(side='left',padx=6)
+            ttk.Button(row,text='Повторить заявку',command=lambda x=r:self.repeat_request(x,win)).pack(side='left')
+
+    def close_request(self,r,win):
+        if not messagebox.askyesno('Закрытие заявки','Закрыть заявку? Она исчезнет с текущей схемы, но останется в истории базы данных.',parent=win): return
+        try:
+            r['closed_at']=datetime.now().isoformat(timespec='seconds')
+            r['closed_by_action']=True
+            self.store.save(r); win.destroy(); self.refresh()
+        except Exception as e: messagebox.showerror('Ошибка',str(e),parent=win)
+
+    def repeat_request(self,r,win):
+        copy=dict(r)
+        copy.pop('id',None); copy.pop('closed_at',None); copy.pop('closed_by_action',None)
+        copy['from']=date.today().isoformat(); copy['to']=date.today().isoformat()
+        copy['arrivedDates']=[]; copy['arrivalTimes']={}
+        win.destroy()
+        RequestDialog(self,copy,spot=copy.get('spot'))
+
     def arrival(self,r,win):
         d=self.current(); dates=r.setdefault('arrivedDates',[]); times=r.setdefault('arrivalTimes',{})
         if d in dates: dates.remove(d); times.pop(d,None)
