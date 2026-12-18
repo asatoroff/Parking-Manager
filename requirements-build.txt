@@ -1,2 +1,4 @@
 pyinstaller==6.11.1
 pillow==11.0.0
+keyring==25.5.0
+PyMuPDF==1.25.1
