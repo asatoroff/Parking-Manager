@@ -1,0 +1,1 @@
+Place the supplied floor reference images in this folder: floor-minus1-reference.webp and floor-minus2-reference.webp. They are read-only reference plans.
