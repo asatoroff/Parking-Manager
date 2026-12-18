@@ -1,4 +1,6 @@
 import json, os, sys, uuid, socket, sqlite3, threading, urllib.request, secrets
+import keyring
+from mail_service import MailReceiver, SERVICE_NAME
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import tkinter as tk
@@ -20,7 +22,10 @@ PORT=8765
 class Store:
     def __init__(self,path):
         self.conn=sqlite3.connect(path,check_same_thread=False); self.lock=threading.RLock()
-        with self.lock: self.conn.execute('CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY,payload TEXT NOT NULL)'); self.conn.commit()
+        with self.lock:
+            self.conn.execute('CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY,payload TEXT NOT NULL)')
+            self.conn.execute('CREATE TABLE IF NOT EXISTS mail_processed (uid TEXT PRIMARY KEY, subject TEXT, sender TEXT, status TEXT, processed_at TEXT)')
+            self.conn.commit()
     def all(self):
         with self.lock: rows=self.conn.execute('SELECT payload FROM requests').fetchall()
         return [json.loads(x[0]) for x in rows]
@@ -28,6 +33,12 @@ class Store:
         with self.lock: self.conn.execute('INSERT OR REPLACE INTO requests(id,payload) VALUES(?,?)',(item['id'],json.dumps(item,ensure_ascii=False))); self.conn.commit()
     def delete(self,rid):
         with self.lock: self.conn.execute('DELETE FROM requests WHERE id=?',(rid,)); self.conn.commit()
+    def mail_processed(self, uid):
+        with self.lock: return self.conn.execute('SELECT 1 FROM mail_processed WHERE uid=?',(str(uid),)).fetchone() is not None
+    def mark_mail_processed(self, uid, subject, sender, status):
+        with self.lock:
+            self.conn.execute('INSERT OR REPLACE INTO mail_processed(uid,subject,sender,status,processed_at) VALUES(?,?,?,?,?)',(str(uid),subject,sender,status,datetime.now().isoformat(timespec='seconds')))
+            self.conn.commit()
 
 class ApiServer:
     def __init__(self,store,key): self.store,self.key,self.http=store,key,None
@@ -106,13 +117,51 @@ class App(tk.Tk):
         self.day=tk.StringVar(value=date.today().isoformat()); ttk.Label(bar,text='Дата').pack(side='left',padx=(14,4)); ttk.Entry(bar,textvariable=self.day,width=13).pack(side='left')
         self.search=tk.StringVar(); ttk.Entry(bar,textvariable=self.search,width=32).pack(side='left',padx=10); ttk.Label(bar,text='Поиск: место, ФИО, номер, компания').pack(side='left')
         ttk.Button(bar,text='＋ Добавить заявку',command=lambda:RequestDialog(self,spot=1 if self.floor.get()!='−2 этаж' else 112)).pack(side='right')
+        if self.role == 'host': ttk.Button(bar,text='✉ Почта',command=self.mail_settings).pack(side='right',padx=8)
         legend=ttk.Frame(self,padding=(14,0,14,10)); legend.pack(fill='x')
         for c,t in [('#238b62','Есть заявка'),('#d4a72c','Машина приехала'),('#bd4652','Конфликт')]: tk.Label(legend,text='  '+t+'  ',bg=c,fg='white',font=('Segoe UI',9,'bold'),padx=6,pady=4).pack(side='left',padx=(0,8))
         body=ttk.Frame(self,padding=(12,0,12,12)); body.pack(fill='both',expand=True); self.canvas=tk.Canvas(body,bg='#111a25',highlightthickness=0)
         sb=ttk.Scrollbar(body,orient='vertical',command=self.canvas.yview); self.canvas.configure(yscrollcommand=sb.set); sb.pack(side='right',fill='y'); self.canvas.pack(side='left',fill='both',expand=True)
         self.gridframe=ttk.Frame(self.canvas,padding=10); self.win=self.canvas.create_window((0,0),window=self.gridframe,anchor='nw'); self.gridframe.bind('<Configure>',lambda e:self.canvas.configure(scrollregion=self.canvas.bbox('all'))); self.canvas.bind('<Configure>',lambda e:self.canvas.itemconfigure(self.win,width=e.width))
         foot=ttk.Frame(self,padding=10); foot.pack(fill='x'); ttk.Button(foot,text='Справочная схема этажа',command=self.show_map).pack(side='left'); self.summary=ttk.Label(foot,text=''); self.summary.pack(side='right')
+        self.mail_status=ttk.Label(foot,text='Почта: не настроена'); self.mail_status.pack(side='left',padx=14)
+        self.mail_receiver = MailReceiver(self.store, CONFIG_PATH, self._mail_status) if self.role == 'host' else None
+        if self.mail_receiver: self.after(5000, self.mail_tick)
         for v in (self.floor,self.day,self.search): v.trace_add('write',lambda *a:self.render())
+    def _mail_status(self, text):
+        try: self.after(0, lambda: self.mail_status.configure(text='Почта: '+text))
+        except Exception: pass
+    def mail_settings(self):
+        cfg = {}
+        try:
+            with open(CONFIG_PATH, encoding='utf-8') as f: cfg=json.load(f)
+        except Exception: pass
+        win=tk.Toplevel(self); win.title('Настройки Mail.ru'); win.geometry('500x430'); win.transient(self); win.grab_set()
+        frm=ttk.Frame(win,padding=18); frm.pack(fill='both',expand=True)
+        ttk.Label(frm,text='Подключение почты Mail.ru',font=('Segoe UI',15,'bold')).pack(anchor='w',pady=(0,12))
+        fields=[('Адрес почты','mail_address',cfg.get('mail_address','')),('Пароль приложения','password',''),('IMAP-сервер','imap_host',cfg.get('imap_host','imap.mail.ru')),('Порт','imap_port',str(cfg.get('imap_port',993))),('Папка','mailbox',cfg.get('mailbox','INBOX'))]
+        vars={}
+        for label,key,value in fields:
+            ttk.Label(frm,text=label).pack(anchor='w'); v=tk.StringVar(value=value); ttk.Entry(frm,textvariable=v,show='•' if key=='password' else '').pack(fill='x',pady=(2,8)); vars[key]=v
+        ttk.Label(frm,text='Пароль хранится в защищённом хранилище Windows, а не в файле настроек.',wraplength=450).pack(anchor='w',pady=6)
+        def save():
+            address=vars['mail_address'].get().strip(); password=vars['password'].get().strip()
+            if not address: messagebox.showerror('Почта','Укажите полный адрес почты.'); return
+            try: port=int(vars['imap_port'].get())
+            except ValueError: messagebox.showerror('Почта','Порт должен быть числом.'); return
+            cfg.update(mail_address=address,imap_host=vars['imap_host'].get().strip() or 'imap.mail.ru',imap_port=port,mailbox=vars['mailbox'].get().strip() or 'INBOX')
+            try:
+                if password: keyring.set_password(SERVICE_NAME,address,password)
+                with open(CONFIG_PATH,'w',encoding='utf-8') as f: json.dump(cfg,f,ensure_ascii=False,indent=2)
+                win.destroy(); self._mail_status('настроена · проверка каждые 2 минуты'); self.mail_check_now()
+            except Exception as e: messagebox.showerror('Почта',str(e))
+        row=ttk.Frame(frm); row.pack(fill='x',pady=12); ttk.Button(row,text='Сохранить и проверить',command=save).pack(side='left'); ttk.Button(row,text='Закрыть',command=win.destroy).pack(side='right')
+    def mail_check_now(self):
+        if not self.mail_receiver: return
+        threading.Thread(target=self.mail_receiver.check,daemon=True).start()
+    def mail_tick(self):
+        if self.mail_receiver:
+            self.mail_check_now(); self.after(120000,self.mail_tick)
     def current(self):
         try: return date.fromisoformat(self.day.get()).isoformat()
         except Exception: return date.today().isoformat()
