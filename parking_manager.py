@@ -121,7 +121,8 @@ class CalendarPopup(tk.Toplevel):
         self.variable.set(date(self.year,self.month,day).isoformat()); self.destroy()
     def draw(self):
         for w in self.days.winfo_children(): w.destroy()
-        self.caption.configure(text=f'{calendar.month_name[self.month]} {self.year}')
+        month_names=('','Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь')
+        self.caption.configure(text=f'{month_names[self.month]} {self.year}')
         for col,name in enumerate(('Пн','Вт','Ср','Чт','Пт','Сб','Вс')):
             ttk.Label(self.days,text=name,width=4,anchor='center').grid(row=0,column=col,padx=1,pady=2)
         for row,week in enumerate(calendar.monthcalendar(self.year,self.month),1):
