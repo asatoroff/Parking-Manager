@@ -75,7 +75,7 @@ class RemoteStore:
 
 class RequestDialog(tk.Toplevel):
     def __init__(self,app,item=None,spot=None):
-        super().__init__(app); self.app=app; self.item=item or {}; self.title('Заявка на парковку'); self.geometry('430x500'); self.resizable(False,False); self.transient(app); self.grab_set()
+        super().__init__(app); self.app=app; self.item=item or {}; self.title('Заявка на парковку'); self.geometry('500x700'); self.minsize(480,650); self.resizable(True,True); self.transient(app); self.grab_set()
         fields=[('Компания','company'),('ФИО','person'),('Госномер','plate'),('Марка / модель','car'),('Парковочное место','spot'),('Дата начала','from'),('Дата окончания','to')]
         self.vars={}; wrap=ttk.Frame(self,padding=18); wrap.pack(fill='both',expand=True); ttk.Label(wrap,text='Карточка заявки',font=('Segoe UI',16,'bold')).pack(anchor='w',pady=(0,12))
         for label,key in fields:
@@ -84,7 +84,7 @@ class RequestDialog(tk.Toplevel):
             v=tk.StringVar(value=str(self.item.get(key,default))); ttk.Entry(wrap,textvariable=v).pack(fill='x',pady=(2,8)); self.vars[key]=v
         ttk.Label(wrap,text='Тип заявки').pack(anchor='w'); self.vars['kind']=tk.StringVar(value=self.item.get('kind','Ручная'))
         ttk.Combobox(wrap,textvariable=self.vars['kind'],values=['Ручная','Индивидуальная из письма','Табличная из письма'],state='readonly').pack(fill='x',pady=(2,12))
-        row=ttk.Frame(wrap); row.pack(fill='x',pady=8); ttk.Button(row,text='Сохранить',command=self.save).pack(side='left'); ttk.Button(row,text='Отмена',command=self.destroy).pack(side='left',padx=8)
+        row=ttk.Frame(wrap); row.pack(fill='x',pady=8); ttk.Button(row,text='Подтвердить',command=self.save).pack(side='left'); ttk.Button(row,text='Отмена',command=self.destroy).pack(side='left',padx=8)
         if item: ttk.Button(row,text='Удалить',command=self.delete).pack(side='right')
     def save(self):
         try: spot=int(self.vars['spot'].get()); start=date.fromisoformat(self.vars['from'].get().strip()); end=date.fromisoformat(self.vars['to'].get().strip())
