@@ -7,7 +7,7 @@ import json
 import os
 import threading
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from email.utils import parseaddr
 
 import keyring
@@ -54,10 +54,11 @@ class MailReceiver:
                 typ, _ = conn.select(mailbox)
                 if typ != "OK":
                     raise RuntimeError("Не удалось открыть папку " + mailbox)
-                day_start = datetime.now().strftime("%d-%b-%Y")
-                # Повторно просматриваем все письма, полученные сегодня, включая уже прочитанные.
-                # Дедупликация ниже позволяет безопасно находить пропущенные строки заявок.
-                typ, data = conn.uid("search", None, "SINCE", day_start)
+                backfill_done = self.store.get_meta("mail_backfill_30d_done") if hasattr(self.store, "get_meta") else "1"
+                # При первом подключении почты импортируем историю за последние 30 дней.
+                # В дальнейшем выполняем короткую ежедневную проверку.
+                since = (datetime.now() - timedelta(days=30)).strftime("%d-%b-%Y") if not backfill_done else datetime.now().strftime("%d-%b-%Y")
+                typ, data = conn.uid("search", None, "SINCE", since)
                 if typ != "OK":
                     raise RuntimeError("Не удалось получить список писем")
                 added = 0
@@ -107,8 +108,10 @@ class MailReceiver:
                         imported_this_message += 1
                     self.store.mark_mail_processed(uid_text, subject, sender_address, "imported" if imported_this_message or processed_before else "no_valid_rows")
                     conn.uid("store", uid, "+FLAGS", "(\\Seen)")
+                if not backfill_done and hasattr(self.store, "set_meta"):
+                    self.store.set_meta("mail_backfill_30d_done", "1")
                 self.on_status(f"Почта проверена · добавлено заявок: {added}")
-                return {"added": added, "ignored": ignored, "message": "Проверка завершена"}
+                return {"added": added, "ignored": ignored, "message": "Проверка завершена", "backfill": not bool(backfill_done)}
             finally:
                 try:
                     conn.logout()
