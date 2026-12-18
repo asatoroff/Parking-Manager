@@ -248,7 +248,8 @@ class App(tk.Tk):
         def worker():
             result=self.mail_receiver.check()
             try:
-                self.after(0,lambda:self._mail_check_finished(result,manual))            except Exception:
+                self.after(0,lambda:self._mail_check_finished(result,manual))
+            except Exception:
                 pass
         threading.Thread(target=worker,daemon=True).start()
     def _mail_check_finished(self, result, manual=True):
