@@ -115,7 +115,8 @@ class App(tk.Tk):
         bar=ttk.Frame(self,padding=(12,0,12,10)); bar.pack(fill='x'); self.floor=tk.StringVar(value='Все этажи')
         ttk.Label(bar,text='Этаж').pack(side='left'); ttk.Combobox(bar,textvariable=self.floor,values=['Все этажи','−1 этаж','−2 этаж'],state='readonly',width=13).pack(side='left',padx=6)
         self.day=tk.StringVar(value=date.today().isoformat()); ttk.Label(bar,text='Дата').pack(side='left',padx=(14,4)); ttk.Entry(bar,textvariable=self.day,width=13).pack(side='left')
-        self.search=tk.StringVar(); ttk.Entry(bar,textvariable=self.search,width=32).pack(side='left',padx=10); ttk.Label(bar,text='Поиск: место, ФИО, номер, компания').pack(side='left')
+        self.search=tk.StringVar(); ttk.Entry(bar,textvariable=self.search,width=25).pack(side='left',padx=10); ttk.Label(bar,text='Поиск').pack(side='left')
+        self.company_filter=tk.StringVar(value='Все компании'); ttk.Label(bar,text='Компания').pack(side='left',padx=(12,4)); self.company_combo=ttk.Combobox(bar,textvariable=self.company_filter,values=['Все компании'],state='readonly',width=24); self.company_combo.pack(side='left'); self.company_combo.bind('<<ComboboxSelected>>',lambda e:self.render())
         ttk.Button(bar,text='＋ Добавить заявку',command=lambda:RequestDialog(self,spot=1 if self.floor.get()!='−2 этаж' else 112)).pack(side='right')
         if self.role == 'host':
             ttk.Button(bar,text='✉ Почта',command=self.mail_settings).pack(side='right',padx=8)
@@ -130,7 +131,7 @@ class App(tk.Tk):
         self.mail_status=ttk.Label(foot,text='Почта: не настроена'); self.mail_status.pack(side='left',padx=14)
         self.mail_receiver = MailReceiver(self.store, CONFIG_PATH, self._mail_status) if self.role == 'host' else None
         if self.mail_receiver: self.after(5000, self.mail_tick)
-        for v in (self.floor,self.day,self.search): v.trace_add('write',lambda *a:self.render())
+        for v in (self.floor,self.day,self.search,self.company_filter): v.trace_add('write',lambda *a:self.render())
     def _mail_status(self, text):
         try: self.after(0, lambda: self.mail_status.configure(text='Почта: '+text))
         except Exception: pass
@@ -196,7 +197,7 @@ class App(tk.Tk):
     def arrived(self,r): return self.current() in r.get('arrivedDates',[])
     def refresh(self):
         try:
-            self.requests=self.store.all(); self.conn_label.configure(text=('СЕРВЕР · '+self.host_info) if self.role=='host' else 'КЛИЕНТ · синхронизирован '+datetime.now().strftime('%H:%M:%S')); self.render()
+            self.requests=self.store.all(); companies=sorted({str(r.get('company','')).strip() for r in self.requests if str(r.get('company','')).strip()},key=str.casefold); values=['Все компании']+companies; current=self.company_filter.get() if hasattr(self,'company_filter') else 'Все компании'; self.company_combo.configure(values=values); self.company_filter.set(current if current in values else 'Все компании'); self.conn_label.configure(text=('СЕРВЕР · '+self.host_info) if self.role=='host' else 'КЛИЕНТ · синхронизирован '+datetime.now().strftime('%H:%M:%S')); self.render()
         except Exception: self.conn_label.configure(text='НЕТ СВЯЗИ С СЕРВЕРОМ')
     def poll(self): self.refresh(); self.after(3500,self.poll)
     def render(self):
@@ -208,20 +209,22 @@ class App(tk.Tk):
             n=int(r.get('spot',0)); f='−1 этаж' if n<=111 else '−2 этаж'
             if self.floor.get()!='Все этажи' and self.floor.get()!=f: continue
             if q and not any(q in str(r.get(k,'')).lower() for k in ('spot','person','plate','company')): continue
+            selected_company=self.company_filter.get() if hasattr(self,'company_filter') else 'Все компании'
+            if selected_company!='Все компании' and str(r.get('company','')).strip()!=selected_company: continue
             groups.setdefault(n,[]).append(r)
         for col in range(6): self.gridframe.columnconfigure(col,weight=1)
         if not groups:
             ttk.Label(self.gridframe,text='На выбранную дату заявок не найдено.',font=('Segoe UI',14)).grid(row=0,column=0,sticky='w',pady=30); self.summary.configure(text='Мест с заявками: 0 · свободные места скрыты'); return
         for i,(n,rs) in enumerate(sorted(groups.items())):
             conflict=len(rs)>1; arrived=any(self.arrived(r) for r in rs); color='#bd4652' if conflict else '#d4a72c' if arrived else '#238b62'
-            txt=f'МЕСТО {n}\n'+('КОНФЛИКТ ЗАЯВОК' if conflict else 'МАШИНА ПРИЕХАЛА' if arrived else 'ЕСТЬ ЗАЯВКА')+'\n'+'\n'.join(r.get('person','')+' · '+r.get('plate','') for r in rs[:2])
+            txt=str(n)
             tk.Button(self.gridframe,text=txt,bg=color,fg='white',activebackground=color,activeforeground='white',relief='flat',font=('Segoe UI',10,'bold'),justify='left',anchor='w',padx=12,pady=12,wraplength=180,command=lambda x=n,y=rs:self.details(x,y)).grid(row=i//6,column=i%6,sticky='nsew',padx=5,pady=5,ipadx=4,ipady=6)
         self.summary.configure(text=f'Мест с заявками: {len(groups)} · заявок: {sum(map(len,groups.values()))} · свободные места скрыты')
     def details(self,n,rs):
         win=tk.Toplevel(self); win.title(f'Парковочное место {n}'); win.geometry('520x520'); frm=ttk.Frame(win,padding=16); frm.pack(fill='both',expand=True); ttk.Label(frm,text=f'Парковочное место {n}',style='Title.TLabel').pack(anchor='w',pady=(0,12))
         for r in rs:
             arrived=self.arrived(r); box=ttk.LabelFrame(frm,text='Заявка',padding=10); box.pack(fill='x',pady=5)
-            ttk.Label(box,text=f"{r.get('person')}\nКомпания: {r.get('company')}\nАвтомобиль: {r.get('car')}\nГосномер: {r.get('plate')}\nПериод: {r.get('from')} — {r.get('to')}\nСтатус: {'МАШИНА ПРИЕХАЛА' if arrived else 'ОЖИДАЕТСЯ'}",justify='left').pack(anchor='w')
+            ttk.Label(box,text=f"Машиноместо: {n}\nГосномер автомобиля: {r.get('plate','')}\nКомпания: {r.get('company','')}",justify='left').pack(anchor='w')
             row=ttk.Frame(box); row.pack(fill='x',pady=(8,0)); ttk.Button(row,text='Отметить приезд' if not arrived else 'Отменить приезд',command=lambda x=r:self.arrival(x,win)).pack(side='left'); ttk.Button(row,text='Изменить',command=lambda x=r:RequestDialog(self,x)).pack(side='left',padx=6)
     def arrival(self,r,win):
         d=self.current(); dates=r.setdefault('arrivedDates',[]); times=r.setdefault('arrivalTimes',{})
