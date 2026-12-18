@@ -117,7 +117,10 @@ class App(tk.Tk):
         self.day=tk.StringVar(value=date.today().isoformat()); ttk.Label(bar,text='Дата').pack(side='left',padx=(14,4)); ttk.Entry(bar,textvariable=self.day,width=13).pack(side='left')
         self.search=tk.StringVar(); ttk.Entry(bar,textvariable=self.search,width=32).pack(side='left',padx=10); ttk.Label(bar,text='Поиск: место, ФИО, номер, компания').pack(side='left')
         ttk.Button(bar,text='＋ Добавить заявку',command=lambda:RequestDialog(self,spot=1 if self.floor.get()!='−2 этаж' else 112)).pack(side='right')
-        if self.role == 'host': ttk.Button(bar,text='✉ Почта',command=self.mail_settings).pack(side='right',padx=8)
+        if self.role == 'host':
+            ttk.Button(bar,text='✉ Почта',command=self.mail_settings).pack(side='right',padx=8)
+            self.mail_check_button=ttk.Button(bar,text='↻ Проверить почту',command=self.mail_check_now)
+            self.mail_check_button.pack(side='right',padx=8)
         legend=ttk.Frame(self,padding=(14,0,14,10)); legend.pack(fill='x')
         for c,t in [('#238b62','Есть заявка'),('#d4a72c','Машина приехала'),('#bd4652','Конфликт')]: tk.Label(legend,text='  '+t+'  ',bg=c,fg='white',font=('Segoe UI',9,'bold'),padx=6,pady=4).pack(side='left',padx=(0,8))
         body=ttk.Frame(self,padding=(12,0,12,12)); body.pack(fill='both',expand=True); self.canvas=tk.Canvas(body,bg='#111a25',highlightthickness=0)
@@ -158,7 +161,27 @@ class App(tk.Tk):
         row=ttk.Frame(frm); row.pack(fill='x',pady=12); ttk.Button(row,text='Сохранить и проверить',command=save).pack(side='left'); ttk.Button(row,text='Закрыть',command=win.destroy).pack(side='right')
     def mail_check_now(self):
         if not self.mail_receiver: return
-        threading.Thread(target=self.mail_receiver.check,daemon=True).start()
+        if not self.mail_check_button.instate(['disabled']):
+            self.mail_check_button.configure(state='disabled',text='Проверяю почту…')
+        def worker():
+            result=self.mail_receiver.check()
+            try:
+                self.after(0,lambda:self._mail_check_finished(result))
+            except Exception:
+                pass
+        threading.Thread(target=worker,daemon=True).start()
+    def _mail_check_finished(self, result):
+        if hasattr(self,'mail_check_button'):
+            self.mail_check_button.configure(state='normal',text='↻ Проверить почту')
+        if result.get('error'):
+            messagebox.showwarning('Проверка почты', 'Не удалось проверить почту.\\n'+str(result['error']))
+        elif result.get('added',0):
+            self.refresh()
+            messagebox.showinfo('Проверка почты', f"Проверка завершена. Добавлено заявок: {result['added']}.")
+        elif result.get('message') == 'Почта не настроена':
+            messagebox.showwarning('Проверка почты','Сначала настройте почтовый ящик через кнопку «Почта».')
+        else:
+            messagebox.showinfo('Проверка почты','Новых заявок не найдено.')
     def mail_tick(self):
         if self.mail_receiver:
             self.mail_check_now(); self.after(120000,self.mail_tick)
