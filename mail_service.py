@@ -102,6 +102,20 @@ class MailReceiver:
                         dedupe_key = (spot, str(record.get("plate", "")).upper(), str(record.get("from", "")), str(record.get("to", "")))
                         if dedupe_key in existing_keys:
                             continue
+                        # Do not silently import a second overlapping vehicle reservation for the same spot.
+                        overlaps_existing = any(
+                            int(x.get('spot', 0) or 0) == spot
+                            and str(x.get('from', '')) <= str(record.get('to', ''))
+                            and str(x.get('to', '')) >= str(record.get('from', ''))
+                            and str(x.get('plate', '')).upper() != str(record.get('plate', '')).upper()
+                            and not x.get('closed_at')
+                            for x in self.store.all()
+                        )
+                        if overlaps_existing:
+                            ignored += 1
+                            continue
+                        short_names = cfg.get('company_short_names', {})
+                        record['company_short'] = short_names.get(domain, '') or record.get('company_short', '')
                         self.store.save(record)
                         existing_keys.add(dedupe_key)
                         added += 1
