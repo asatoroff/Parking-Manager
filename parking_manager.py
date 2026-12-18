@@ -75,7 +75,7 @@ class RemoteStore:
 
 class RequestDialog(tk.Toplevel):
     def __init__(self,app,item=None,spot=None):
-        super().__init__(app); self.app=app; self.item=item or {}; self.title('Заявка на парковку'); self.geometry('500x700'); self.minsize(480,650); self.resizable(True,True); self.transient(app); self.grab_set()
+        super().__init__(app); self.app=app; self.item=item or {}; self.title('Заявка на парковку'); self.geometry('500x700'); self.minsize(480,650); self.resizable(True,True); self.configure(bg='#f3f5f8'); self.transient(app); self.grab_set()
         fields=[('Компания','company'),('ФИО','person'),('Госномер','plate'),('Марка / модель','car'),('Парковочное место','spot'),('Дата начала','from'),('Дата окончания','to')]
         self.vars={}; wrap=ttk.Frame(self,padding=18); wrap.pack(fill='both',expand=True); ttk.Label(wrap,text='Карточка заявки',font=('Segoe UI',16,'bold')).pack(anchor='w',pady=(0,12))
         for label,key in fields:
@@ -106,8 +106,8 @@ class RequestDialog(tk.Toplevel):
 class App(tk.Tk):
     def __init__(self,store,role,host_info=''):
         super().__init__(); self.store=store; self.role=role; self.host_info=host_info; self.requests=[]
-        self.title('Parking Manager · МФК «Россо Рива»'); self.geometry('1180x780'); self.minsize(850,600); self.configure(bg='#101720')
-        self.style=ttk.Style(self); self.style.theme_use('clam'); self.style.configure('.',font=('Segoe UI',10)); self.style.configure('TFrame',background='#17212e'); self.style.configure('TLabel',background='#17212e',foreground='#eaf0f7'); self.style.configure('TButton',padding=8); self.style.configure('Title.TLabel',font=('Segoe UI',18,'bold')); self.style.configure('Section.TLabel',font=('Segoe UI',10,'bold'),foreground='#9fb3c8'); self.style.configure('Accent.TButton',padding=(12,9),font=('Segoe UI',10,'bold')); self.style.configure('TCombobox',padding=5)
+        self.title('Parking Manager · МФК «Россо Рива»'); self.geometry('1180x780'); self.minsize(850,600); self.configure(bg='#f3f5f8')
+        self.style=ttk.Style(self); self.style.theme_use('clam'); self.style.configure('.',font=('Segoe UI',10),background='#f3f5f8',foreground='#263445'); self.style.configure('TFrame',background='#f3f5f8'); self.style.configure('TLabel',background='#f3f5f8',foreground='#263445'); self.style.configure('TButton',padding=8,background='#ffffff',foreground='#263445',bordercolor='#dce2ea'); self.style.map('TButton',background=[('active','#eaf0f6')]); self.style.configure('Title.TLabel',font=('Segoe UI',19,'bold'),background='#f3f5f8',foreground='#1f2d3d'); self.style.configure('Section.TLabel',font=('Segoe UI',10),background='#f3f5f8',foreground='#718096'); self.style.configure('Accent.TButton',padding=(12,9),font=('Segoe UI',10,'bold'),background='#2563a6',foreground='#ffffff'); self.style.map('Accent.TButton',background=[('active','#1d4f86')],foreground=[('active','#ffffff')]); self.style.configure('TCombobox',padding=6,fieldbackground='#ffffff',background='#ffffff',foreground='#263445'); self.style.configure('TEntry',padding=6,fieldbackground='#ffffff',foreground='#263445'); self.style.configure('TLabelframe',background='#ffffff',bordercolor='#dce2ea',relief='solid'); self.style.configure('TLabelframe.Label',background='#ffffff',foreground='#526174',font=('Segoe UI',9,'bold')); self.style.configure('Treeview',background='#ffffff',fieldbackground='#ffffff',foreground='#263445'); self.style.configure('Vertical.TScrollbar',background='#e7ebf0',troughcolor='#f3f5f8')
         self.build(); self.refresh(); self.after(3500,self.poll)
     def build(self):
         top=ttk.Frame(self,padding=(18,14,18,12)); top.pack(fill='x'); brand=ttk.Frame(top); brand.pack(side='left'); ttk.Label(brand,text='PARKING MANAGER',style='Title.TLabel').pack(anchor='w'); ttk.Label(brand,text='МФК «Россо Рива» · управление парковкой',style='Section.TLabel').pack(anchor='w',pady=(2,0))
@@ -124,10 +124,10 @@ class App(tk.Tk):
             self.mail_check_button=ttk.Button(actions,text='↻ Проверить почту',command=self.mail_check_now); self.mail_check_button.pack(fill='x',pady=(0,7)); ttk.Button(actions,text='✉ Настройки почты',command=self.mail_settings).pack(fill='x')
         legend=ttk.Frame(self,padding=(14,0,14,10)); legend.pack(fill='x')
         for c,t in [('#238b62','Есть заявка'),('#d4a72c','Машина приехала'),('#bd4652','Конфликт')]: tk.Label(legend,text='  '+t+'  ',bg=c,fg='white',font=('Segoe UI',9,'bold'),padx=6,pady=4).pack(side='left',padx=(0,8))
-        body=ttk.Frame(self,padding=(12,0,12,12)); body.pack(fill='both',expand=True); self.canvas=tk.Canvas(body,bg='#111a25',highlightthickness=0)
+        body=ttk.Frame(self,padding=(12,0,12,12)); body.pack(fill='both',expand=True); self.canvas=tk.Canvas(body,bg='#f3f5f8',highlightthickness=0)
         sb=ttk.Scrollbar(body,orient='vertical',command=self.canvas.yview); self.canvas.configure(yscrollcommand=sb.set); sb.pack(side='right',fill='y'); self.canvas.pack(side='left',fill='both',expand=True)
         self.gridframe=ttk.Frame(self.canvas,padding=10); self.win=self.canvas.create_window((0,0),window=self.gridframe,anchor='nw'); self.gridframe.bind('<Configure>',lambda e:self.canvas.configure(scrollregion=self.canvas.bbox('all'))); self.canvas.bind('<Configure>',lambda e:self.canvas.itemconfigure(self.win,width=e.width))
-        foot=ttk.Frame(self,padding=10); foot.pack(fill='x'); ttk.Button(foot,text='Справочная схема этажа',command=self.show_map).pack(side='left'); self.summary=ttk.Label(foot,text=''); self.summary.pack(side='right')
+        foot=ttk.Frame(self,padding=10); foot.pack(fill='x'); ttk.Button(foot,text='Справочная схема этажа',command=self.show_map).pack(side='left'); self.summary=ttk.Label(foot,text='',font=('Segoe UI',9,'bold')); self.summary.pack(side='right')
         self.mail_status=ttk.Label(foot,text='Почта: не настроена'); self.mail_status.pack(side='left',padx=14)
         self.mail_receiver = MailReceiver(self.store, CONFIG_PATH, self._mail_status) if self.role == 'host' else None
         if self.mail_receiver: self.after(5000, self.mail_tick)
@@ -140,7 +140,7 @@ class App(tk.Tk):
         try:
             with open(CONFIG_PATH, encoding='utf-8') as f: cfg=json.load(f)
         except Exception: pass
-        win=tk.Toplevel(self); win.title('Настройки Mail.ru'); win.geometry('500x430'); win.transient(self); win.grab_set()
+        win=tk.Toplevel(self); win.title('Настройки Mail.ru'); win.geometry('500x430'); win.configure(bg='#f3f5f8'); win.transient(self); win.grab_set()
         frm=ttk.Frame(win,padding=18); frm.pack(fill='both',expand=True)
         ttk.Label(frm,text='Подключение почты Mail.ru',font=('Segoe UI',15,'bold')).pack(anchor='w',pady=(0,12))
         fields=[('Адрес почты','mail_address',cfg.get('mail_address','')),('Пароль приложения','password',''),('IMAP-сервер','imap_host',cfg.get('imap_host','imap.mail.ru')),('Порт','imap_port',str(cfg.get('imap_port',993))),('Папка','mailbox',cfg.get('mailbox','INBOX'))]
@@ -226,24 +226,26 @@ class App(tk.Tk):
             return
         for i,(n,rs) in enumerate(sorted(groups.items())):
             conflict=len(rs)>1; arrived=any(self.arrived(r) for r in rs)
-            color='#a83f4b' if conflict else '#b88925' if arrived else '#247b60'
-            card=tk.Frame(self.gridframe,bg=color,width=190,height=124,highlightthickness=1,highlightbackground='#526273')
+            color='#fcebed' if conflict else '#fff6df' if arrived else '#e8f5ee'
+            accent='#c64b58' if conflict else '#d5a32e' if arrived else '#2e9469'
+            card=tk.Frame(self.gridframe,bg='#ffffff',width=190,height=124,highlightthickness=1,highlightbackground='#dce3eb',bd=0)
             card.grid(row=i//columns,column=i%columns,padx=7,pady=7,sticky='n')
             card.grid_propagate(False)
-            number=tk.Label(card,text=f'№ {n}',bg=color,fg='white',font=('Segoe UI',20,'bold'),anchor='w')
-            number.pack(fill='x',padx=12,pady=(8,1))
+            stripe=tk.Frame(card,bg=accent,height=5); stripe.pack(fill='x')
+            number=tk.Label(card,text=f'№ {n}',bg='#ffffff',fg='#1f2d3d',font=('Segoe UI',20,'bold'),anchor='w')
+            number.pack(fill='x',padx=12,pady=(7,1))
             display=rs[0]
             company=str(display.get('company','')).strip() or 'Компания не указана'
             car=str(display.get('car','')).strip() or 'Автомобиль не указан'
             plate=str(display.get('plate','')).strip() or 'Номер не указан'
             for value in (company,car,plate):
-                label=tk.Label(card,text=value,bg=color,fg='#f3f6f8',font=('Segoe UI',9),anchor='w',justify='left',wraplength=166)
+                label=tk.Label(card,text=value,bg='#ffffff',fg='#586779',font=('Segoe UI',9),anchor='w',justify='left',wraplength=166)
                 label.pack(fill='x',padx=12)
             if conflict:
-                badge=tk.Label(card,text='КОНФЛИКТ',bg=color,fg='#fff0f0',font=('Segoe UI',8,'bold'))
+                badge=tk.Label(card,text='КОНФЛИКТ',bg='#fcebed',fg='#a83240',font=('Segoe UI',8,'bold'))
                 badge.place(relx=1.0,rely=1.0,x=-8,y=-5,anchor='se')
             elif arrived:
-                badge=tk.Label(card,text='ПРИЕХАЛ',bg=color,fg='#fff5d8',font=('Segoe UI',8,'bold'))
+                badge=tk.Label(card,text='ПРИЕХАЛ',bg='#fff2cf',fg='#8a6415',font=('Segoe UI',8,'bold'))
                 badge.place(relx=1.0,rely=1.0,x=-8,y=-5,anchor='se')
             callback=lambda x=n,y=rs:self.details(x,y)
             for widget in (card,*card.winfo_children()):
@@ -252,7 +254,7 @@ class App(tk.Tk):
         self.summary.configure(text=f'Мест с заявками: {len(groups)} · заявок: {sum(map(len,groups.values()))} · свободные места скрыты')
 
     def details(self,n,rs):
-        win=tk.Toplevel(self); win.title(f'Заявка · машиноместо № {n}'); win.geometry('560x500'); win.minsize(500,420)
+        win=tk.Toplevel(self); win.title(f'Заявка · машиноместо № {n}'); win.geometry('560x500'); win.minsize(500,420); win.configure(bg='#f3f5f8')
         frm=ttk.Frame(win,padding=20); frm.pack(fill='both',expand=True)
         ttk.Label(frm,text=f'№ {n}',style='Title.TLabel').pack(anchor='w',pady=(0,14))
         for r in rs:
