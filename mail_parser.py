@@ -113,10 +113,10 @@ def _year_hint(subject: str, plain: str, html: str, received: str = "") -> int:
 
 def _company_from_text(text: str) -> str:
     # Common signature forms used by corporate parking requests.
-    m = re.search(r"(?im)^\\s*(?:АО|ООО|ПАО)\\s*[«\"]?([^\\n]+)", text)
+    m = re.search(r"(?im)^\s*(?:АО|ООО|ПАО)\s*[«\"]?([^\n]+)", text)
     if m:
         return _clean(m.group(0))
-    m = re.search(r"(?im)^\\s*(Рекитт\\s+Бенкизер)(?:,|$)", text)
+    m = re.search(r"(?im)^\s*(Рекитт\s+Бенкизер)(?:,|$)", text)
     return _clean(m.group(1)) if m else ""
 
 
@@ -186,7 +186,7 @@ def parse_weekly_table(subject: str, plain: str, html: str, received: str = "") 
     if not parser.tables:
         return []
     year = _year_hint(subject, plain, html, received)
-    company = _company_from_text(plain + "\\n" + re.sub(r"<[^>]+>", " ", html))
+    company = _company_from_text(plain + "\n" + re.sub(r"<[^>]+>", " ", html))
     out = []
     for table in parser.tables:
         if not table:
