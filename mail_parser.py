@@ -154,7 +154,7 @@ def parse_individual(subject: str, plain: str, html: str = "", received: str = "
     end = start
     if len(parsed_dates) >= 2:
         between = date_text[date_matches[0].end():date_matches[1].start()].lower()
-        if re.search(r"\\b(по|до|—|–|-)\\b|\\bпо\\s*$", between) or re.search(r"с\\s*$", date_text[:date_matches[0].start()].lower()):
+        if re.search(r"(?:\\bпо\\b|\\bдо\\b|[—–-])", between) or re.search(r"с\\s*$", date_text[:date_matches[0].start()].lower()):
             end = parsed_dates[1]
     if end < start:
         start, end = end, start
