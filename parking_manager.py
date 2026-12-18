@@ -159,32 +159,36 @@ class App(tk.Tk):
                 win.destroy(); self._mail_status('настроена · проверка каждые 2 минуты'); self.mail_check_now()
             except Exception as e: messagebox.showerror('Почта',str(e))
         row=ttk.Frame(frm); row.pack(fill='x',pady=12); ttk.Button(row,text='Сохранить и проверить',command=save).pack(side='left'); ttk.Button(row,text='Закрыть',command=win.destroy).pack(side='right')
-    def mail_check_now(self):
+    def mail_check_now(self, manual=True):
         if not self.mail_receiver: return
-        if not self.mail_check_button.instate(['disabled']):
+        if manual and self.mail_check_button.instate(['disabled']): return
+        if manual:
             self.mail_check_button.configure(state='disabled',text='Проверяю почту…')
         def worker():
             result=self.mail_receiver.check()
             try:
-                self.after(0,lambda:self._mail_check_finished(result))
+                self.after(0,lambda:self._mail_check_finished(result,manual))
             except Exception:
                 pass
         threading.Thread(target=worker,daemon=True).start()
-    def _mail_check_finished(self, result):
-        if hasattr(self,'mail_check_button'):
+    def _mail_check_finished(self, result, manual=True):
+        if manual and hasattr(self,'mail_check_button'):
             self.mail_check_button.configure(state='normal',text='↻ Проверить почту')
+        if result.get('added',0):
+            self.refresh()
+        if not manual:
+            return
         if result.get('error'):
             messagebox.showwarning('Проверка почты', 'Не удалось проверить почту.\\n'+str(result['error']))
-        elif result.get('added',0):
-            self.refresh()
-            messagebox.showinfo('Проверка почты', f"Проверка завершена. Добавлено заявок: {result['added']}.")
         elif result.get('message') == 'Почта не настроена':
             messagebox.showwarning('Проверка почты','Сначала настройте почтовый ящик через кнопку «Почта».')
+        elif result.get('added',0):
+            messagebox.showinfo('Проверка почты', f"Проверка завершена. Добавлено заявок: {result['added']}.")
         else:
             messagebox.showinfo('Проверка почты','Новых заявок не найдено.')
     def mail_tick(self):
         if self.mail_receiver:
-            self.mail_check_now(); self.after(120000,self.mail_tick)
+            self.mail_check_now(manual=False); self.after(120000,self.mail_tick)
     def current(self):
         try: return date.fromisoformat(self.day.get()).isoformat()
         except Exception: return date.today().isoformat()
