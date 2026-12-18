@@ -54,16 +54,17 @@ class MailReceiver:
                 typ, _ = conn.select(mailbox)
                 if typ != "OK":
                     raise RuntimeError("Не удалось открыть папку " + mailbox)
-                typ, data = conn.uid("search", None, "UNSEEN")
+                day_start = datetime.now().strftime("%d-%b-%Y")
+                # Повторно просматриваем все письма, полученные сегодня, включая уже прочитанные.
+                # Дедупликация ниже позволяет безопасно находить пропущенные строки заявок.
+                typ, data = conn.uid("search", None, "SINCE", day_start)
                 if typ != "OK":
                     raise RuntimeError("Не удалось получить список писем")
                 added = 0
                 ignored = 0
                 for uid in (data[0] or b"").split():
                     uid_text = uid.decode("ascii", errors="ignore")
-                    if self.store.mail_processed(uid_text):
-                        conn.uid("store", uid, "+FLAGS", "(\\Seen)")
-                        continue
+                    processed_before = self.store.mail_processed(uid_text)
                     typ, fetched = conn.uid("fetch", uid, "(RFC822)")
                     if typ != "OK" or not fetched or not isinstance(fetched[0], tuple):
                         continue
@@ -81,6 +82,8 @@ class MailReceiver:
                         ignored += 1
                         continue
                     imported_this_message = 0
+                    existing = [x for x in self.store.all() if str(x.get("source_uid", "")) == uid_text]
+                    existing_keys = {(int(x.get("spot", 0) or 0), str(x.get("plate", "")).upper(), str(x.get("from", "")), str(x.get("to", ""))) for x in existing}
                     for record in records:
                         record["id"] = str(uuid.uuid4())
                         record["company"] = record.get("company") or company
@@ -95,10 +98,14 @@ class MailReceiver:
                             continue
                         if not record.get("plate"):
                             continue
+                        dedupe_key = (spot, str(record.get("plate", "")).upper(), str(record.get("from", "")), str(record.get("to", "")))
+                        if dedupe_key in existing_keys:
+                            continue
                         self.store.save(record)
+                        existing_keys.add(dedupe_key)
                         added += 1
                         imported_this_message += 1
-                    self.store.mark_mail_processed(uid_text, subject, sender_address, "imported" if imported_this_message else "no_valid_rows")
+                    self.store.mark_mail_processed(uid_text, subject, sender_address, "imported" if imported_this_message or processed_before else "no_valid_rows")
                     conn.uid("store", uid, "+FLAGS", "(\\Seen)")
                 self.on_status(f"Почта проверена · добавлено заявок: {added}")
                 return {"added": added, "ignored": ignored, "message": "Проверка завершена"}
