@@ -203,12 +203,28 @@ class App(tk.Tk):
         try: self.store.save(r); win.destroy(); self.refresh()
         except Exception as e: messagebox.showerror('Ошибка',str(e))
     def show_map(self):
-        floor='-1' if self.floor.get()!='−2 этаж' else '-2'; path=os.path.join(ASSET_DIR,f'floor-minus{1 if floor=="-1" else 2}-reference.webp')
-        w=tk.Toplevel(self); w.title('Справочная схема · этаж '+floor); w.geometry('1000x760')
+        floor='-1' if self.floor.get()!='−2 этаж' else '-2'
+        number = 1 if floor == '-1' else 2
+        pdf_path = os.path.join(ASSET_DIR, f'{floor}.pdf')
+        image_path = os.path.join(ASSET_DIR, f'floor-minus{number}-reference.webp')
+        w=tk.Toplevel(self); w.title('Справочная схема · этаж '+floor); w.geometry('1200x850')
         try:
-            from PIL import Image,ImageTk
-            im=Image.open(path); im.thumbnail((960,680)); photo=ImageTk.PhotoImage(im); lab=ttk.Label(w,image=photo); lab.image=photo; lab.pack(fill='both',expand=True)
-        except Exception as e: ttk.Label(w,text=f'Не удалось открыть схему: {e}').pack(padx=30,pady=30)
+            from PIL import Image, ImageTk
+            if os.path.exists(pdf_path):
+                import fitz
+                doc=fitz.open(pdf_path)
+                page=doc.load_page(0)
+                pix=page.get_pixmap(matrix=fitz.Matrix(1.5,1.5), alpha=False)
+                im=Image.frombytes('RGB',(pix.width,pix.height),pix.samples)
+                doc.close()
+            else:
+                im=Image.open(image_path).convert('RGB')
+            im.thumbnail((1140,760))
+            photo=ImageTk.PhotoImage(im)
+            outer=ttk.Frame(w); outer.pack(fill='both',expand=True)
+            lab=ttk.Label(outer,image=photo); lab.image=photo; lab.pack(expand=True)
+        except Exception as e:
+            ttk.Label(w,text=f'Не удалось открыть схему этажа {floor}: {e}').pack(padx=30,pady=30)
 
 def local_ip():
     s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
