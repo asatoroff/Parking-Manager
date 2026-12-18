@@ -11,9 +11,11 @@ Only spaces with active requests are displayed:
 - Yellow — vehicle arrived
 - Red — overlapping requests conflict
 
-The floor plans are read-only reference images shown from the **Справочная схема этажа** button. Add the two supplied WEBP files to `assets/` using the exact names:
-- `floor-minus1-reference.webp`
-- `floor-minus2-reference.webp`
+The floor plans are read-only reference images shown from the **Справочная схема этажа** button. The repository currently includes:
+- `assets/-1.pdf` — level -1
+- `assets/-2.pdf` — level -2
+
+The application renders the first page of the selected PDF. WEBP files with the legacy names are also supported as a fallback.
 
 ## Build
 GitHub Actions builds the Windows executable and Inno Setup installer on every push to main. Download `ParkingManager-Setup.exe` from the workflow run's Artifacts section or Releases after tagging a version.
