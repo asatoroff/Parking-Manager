@@ -44,7 +44,10 @@ class Store:
             self.conn.execute('INSERT OR REPLACE INTO app_meta(key,value) VALUES(?,?)',(key,str(value)))
             self.conn.commit()
     def prune_archive(self, months=3):
-        cutoff=(date.today()-timedelta(days=90)).isoformat()
+        today=date.today(); month=today.month-3; year=today.year
+        while month<=0: month+=12; year-=1
+        import calendar as _calendar
+        cutoff=date(year,month,min(today.day,_calendar.monthrange(year,month)[1])).isoformat()
         with self.lock:
             rows=self.conn.execute('SELECT id,payload FROM requests').fetchall()
             expired=[]
@@ -54,7 +57,7 @@ class Store:
                     if item.get('to') and item.get('to') < cutoff: expired.append((rid,))
                 except Exception: continue
             if expired: self.conn.executemany('DELETE FROM requests WHERE id=?',expired)
-            self.conn.execute('DELETE FROM mail_processed WHERE processed_at < ?',((datetime.now()-timedelta(days=90)).isoformat(timespec='seconds'),))
+            self.conn.execute('DELETE FROM mail_processed WHERE processed_at < ?',(datetime.combine(date.fromisoformat(cutoff),datetime.min.time()).isoformat(timespec='seconds'),))
             self.conn.commit()
             return len(expired)
     def mail_processed(self, uid):
@@ -178,7 +181,7 @@ class App(tk.Tk):
         controls=ttk.Frame(self,padding=(18,4,18,12)); controls.pack(fill='x')
         filters=ttk.LabelFrame(controls,text='Фильтры и поиск',padding=(10,8)); filters.pack(side='left',fill='x',expand=True)
         self.floor=tk.StringVar(value='Все этажи'); ttk.Label(filters,text='Этаж').grid(row=0,column=0,sticky='w',padx=(0,5)); ttk.Combobox(filters,textvariable=self.floor,values=['Все этажи','−1 этаж','−2 этаж'],state='readonly',width=13).grid(row=0,column=1,sticky='w',padx=(0,14))
-        self.day=tk.StringVar(value=date.today().isoformat()); ttk.Label(filters,text='Дата').grid(row=0,column=2,sticky='w',padx=(0,5)); ttk.Entry(filters,textvariable=self.day,width=13).grid(row=0,column=3,sticky='w'); ttk.Button(filters,text='▦',width=3,command=lambda:CalendarPopup(self,self.day)).grid(row=0,column=3,sticky='e',padx=(0,14))
+        self.day=tk.StringVar(value=date.today().isoformat()); ttk.Label(filters,text='Дата').grid(row=0,column=2,sticky='w',padx=(0,5)); datebox=ttk.Frame(filters); datebox.grid(row=0,column=3,sticky='w',padx=(0,14)); ttk.Entry(datebox,textvariable=self.day,width=11).pack(side='left'); ttk.Button(datebox,text='▦',width=3,command=lambda:CalendarPopup(self,self.day)).pack(side='left',padx=(4,0))
         self.plate_search=tk.StringVar(); ttk.Label(filters,text='Госномер').grid(row=0,column=4,sticky='w',padx=(0,5)); plate_entry=ttk.Entry(filters,textvariable=self.plate_search,width=16); plate_entry.grid(row=0,column=5,sticky='w',padx=(0,12)); plate_entry.bind('<Escape>',lambda e:self.plate_search.set(''))
         self.company_filter=tk.StringVar(value='Все компании'); ttk.Label(filters,text='Компания').grid(row=1,column=0,sticky='w',padx=(0,5),pady=(8,0)); self.company_combo=ttk.Combobox(filters,textvariable=self.company_filter,values=['Все компании'],state='readonly',width=25); self.company_combo.grid(row=1,column=1,columnspan=2,sticky='w',pady=(8,0)); self.company_combo.bind('<<ComboboxSelected>>',lambda e:self.render())
         self.search=tk.StringVar(); ttk.Label(filters,text='ФИО / место').grid(row=1,column=3,sticky='e',padx=(8,5),pady=(8,0)); general_entry=ttk.Entry(filters,textvariable=self.search,width=24); general_entry.grid(row=1,column=4,columnspan=2,sticky='ew',pady=(8,0)); general_entry.bind('<Escape>',lambda e:self.search.set('')); filters.columnconfigure(5,weight=1)
