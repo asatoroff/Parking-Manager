@@ -1,0 +1,196 @@
+import json, os, sys, uuid, socket, sqlite3, threading, urllib.request, secrets
+from datetime import date, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import tkinter as tk
+from tkinter import ttk, messagebox, simpledialog
+
+APP_DIR = os.path.dirname(os.path.abspath(sys.argv[0]))
+if sys.platform == 'win32':
+    DATA_DIR = os.path.join(os.environ.get('PROGRAMDATA', os.path.expanduser('~')), 'ParkingManager')
+    USER_CONFIG_DIR = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')), 'ParkingManager')
+else:
+    DATA_DIR = os.path.join(os.path.expanduser('~'), '.local', 'share', 'ParkingManager')
+    USER_CONFIG_DIR = os.path.join(os.path.expanduser('~'), '.config', 'ParkingManager')
+os.makedirs(DATA_DIR, exist_ok=True); os.makedirs(USER_CONFIG_DIR, exist_ok=True)
+DB_PATH=os.path.join(DATA_DIR,'parking_data.sqlite3')
+CONFIG_PATH=os.path.join(USER_CONFIG_DIR,'client_config.json')
+RESOURCE_DIR=getattr(sys,'_MEIPASS',APP_DIR); ASSET_DIR=os.path.join(RESOURCE_DIR,'assets')
+PORT=8765
+
+class Store:
+    def __init__(self,path):
+        self.conn=sqlite3.connect(path,check_same_thread=False); self.lock=threading.RLock()
+        with self.lock: self.conn.execute('CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY,payload TEXT NOT NULL)'); self.conn.commit()
+    def all(self):
+        with self.lock: rows=self.conn.execute('SELECT payload FROM requests').fetchall()
+        return [json.loads(x[0]) for x in rows]
+    def save(self,item):
+        with self.lock: self.conn.execute('INSERT OR REPLACE INTO requests(id,payload) VALUES(?,?)',(item['id'],json.dumps(item,ensure_ascii=False))); self.conn.commit()
+    def delete(self,rid):
+        with self.lock: self.conn.execute('DELETE FROM requests WHERE id=?',(rid,)); self.conn.commit()
+
+class ApiServer:
+    def __init__(self,store,key): self.store,self.key,self.http=store,key,None
+    def start(self):
+        outer=self
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*a): pass
+            def send(self,code,obj):
+                raw=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(raw))); self.end_headers(); self.wfile.write(raw)
+            def authorized(self): return self.headers.get('X-Access-Key')==outer.key
+            def do_GET(self):
+                if not self.authorized(): return self.send(403,{'error':'Неверный код доступа'})
+                if self.path=='/api/state': return self.send(200,{'requests':outer.store.all(),'server_time':datetime.now().isoformat(timespec='seconds')})
+                self.send(404,{})
+            def do_POST(self):
+                if not self.authorized(): return self.send(403,{'error':'Неверный код доступа'})
+                try: data=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))))
+                except Exception: return self.send(400,{'error':'Некорректный JSON'})
+                if self.path=='/api/save': outer.store.save(data); return self.send(200,{'ok':True})
+                if self.path=='/api/delete': outer.store.delete(str(data.get('id',''))); return self.send(200,{'ok':True})
+                self.send(404,{})
+        self.http=ThreadingHTTPServer(('0.0.0.0',PORT),Handler)
+        threading.Thread(target=self.http.serve_forever,daemon=True).start()
+
+class RemoteStore:
+    def __init__(self,host,key): self.base='http://'+host+':'+str(PORT); self.key=key
+    def call(self,path,data=None):
+        raw=None if data is None else json.dumps(data,ensure_ascii=False).encode()
+        req=urllib.request.Request(self.base+path,data=raw,headers={'X-Access-Key':self.key,'Content-Type':'application/json'},method='GET' if data is None else 'POST')
+        with urllib.request.urlopen(req,timeout=3) as r: return json.loads(r.read().decode())
+    def all(self): return self.call('/api/state')['requests']
+    def save(self,item): self.call('/api/save',item)
+    def delete(self,rid): self.call('/api/delete',{'id':rid})
+
+class RequestDialog(tk.Toplevel):
+    def __init__(self,app,item=None,spot=None):
+        super().__init__(app); self.app=app; self.item=item or {}; self.title('Заявка на парковку'); self.geometry('430x500'); self.resizable(False,False); self.transient(app); self.grab_set()
+        fields=[('Компания','company'),('ФИО','person'),('Госномер','plate'),('Марка / модель','car'),('Парковочное место','spot'),('Дата начала','from'),('Дата окончания','to')]
+        self.vars={}; wrap=ttk.Frame(self,padding=18); wrap.pack(fill='both',expand=True); ttk.Label(wrap,text='Карточка заявки',font=('Segoe UI',16,'bold')).pack(anchor='w',pady=(0,12))
+        for label,key in fields:
+            ttk.Label(wrap,text=label).pack(anchor='w')
+            default=spot if key=='spot' and spot else date.today().isoformat() if key in ('from','to') else ''
+            v=tk.StringVar(value=str(self.item.get(key,default))); ttk.Entry(wrap,textvariable=v).pack(fill='x',pady=(2,8)); self.vars[key]=v
+        ttk.Label(wrap,text='Тип заявки').pack(anchor='w'); self.vars['kind']=tk.StringVar(value=self.item.get('kind','Ручная'))
+        ttk.Combobox(wrap,textvariable=self.vars['kind'],values=['Ручная','Индивидуальная из письма','Табличная из письма'],state='readonly').pack(fill='x',pady=(2,12))
+        row=ttk.Frame(wrap); row.pack(fill='x',pady=8); ttk.Button(row,text='Сохранить',command=self.save).pack(side='left'); ttk.Button(row,text='Отмена',command=self.destroy).pack(side='left',padx=8)
+        if item: ttk.Button(row,text='Удалить',command=self.delete).pack(side='right')
+    def save(self):
+        try: spot=int(self.vars['spot'].get()); start=date.fromisoformat(self.vars['from'].get().strip()); end=date.fromisoformat(self.vars['to'].get().strip())
+        except Exception: messagebox.showerror('Ошибка','Проверьте номер места и даты в формате ГГГГ-ММ-ДД.'); return
+        if not (1<=spot<=256) or end<start:
+            messagebox.showerror('Ошибка','Этаж −1: места 1–111; этаж −2: места 112–256.'); return
+        d={k:v.get().strip() for k,v in self.vars.items()}; d.update(id=self.item.get('id') or str(uuid.uuid4()),spot=spot,plate=d['plate'].upper(),arrivedDates=self.item.get('arrivedDates',[]),arrivalTimes=self.item.get('arrivalTimes',{}))
+        if not d['company'] or not d['person'] or not d['plate']: messagebox.showerror('Ошибка','Заполните компанию, ФИО и госномер.'); return
+        try:
+            overlaps=[x for x in self.app.requests if x.get('id')!=d['id'] and int(x.get('spot',0))==spot and x.get('from','')<=d['to'] and x.get('to','')>=d['from']]
+            if overlaps and not messagebox.askyesno('Возможный конфликт','На это место уже есть заявка на пересекающиеся даты. Сохранить?'): return
+            self.app.store.save(d); self.app.refresh(); self.destroy()
+        except Exception as e: messagebox.showerror('Связь с сервером',str(e))
+    def delete(self):
+        if messagebox.askyesno('Удаление','Удалить эту заявку?'):
+            try: self.app.store.delete(self.item['id']); self.app.refresh(); self.destroy()
+            except Exception as e: messagebox.showerror('Связь с сервером',str(e))
+
+class App(tk.Tk):
+    def __init__(self,store,role,host_info=''):
+        super().__init__(); self.store=store; self.role=role; self.host_info=host_info; self.requests=[]
+        self.title('Parking Manager · МФК «Россо Рива»'); self.geometry('1180x780'); self.minsize(850,600); self.configure(bg='#101720')
+        self.style=ttk.Style(self); self.style.theme_use('clam'); self.style.configure('.',font=('Segoe UI',10)); self.style.configure('TFrame',background='#17212e'); self.style.configure('TLabel',background='#17212e',foreground='#eaf0f7'); self.style.configure('TButton',padding=8); self.style.configure('Title.TLabel',font=('Segoe UI',17,'bold'))
+        self.build(); self.refresh(); self.after(3500,self.poll)
+    def build(self):
+        top=ttk.Frame(self,padding=12); top.pack(fill='x'); ttk.Label(top,text='PARKING MANAGER',style='Title.TLabel').pack(side='left'); ttk.Label(top,text='МФК «Россо Рива»').pack(side='left',padx=14)
+        self.conn_label=ttk.Label(top,text=('СЕРВЕР · '+self.host_info) if self.role=='host' else 'КЛИЕНТ · подключён'); self.conn_label.pack(side='right')
+        bar=ttk.Frame(self,padding=(12,0,12,10)); bar.pack(fill='x'); self.floor=tk.StringVar(value='Все этажи')
+        ttk.Label(bar,text='Этаж').pack(side='left'); ttk.Combobox(bar,textvariable=self.floor,values=['Все этажи','−1 этаж','−2 этаж'],state='readonly',width=13).pack(side='left',padx=6)
+        self.day=tk.StringVar(value=date.today().isoformat()); ttk.Label(bar,text='Дата').pack(side='left',padx=(14,4)); ttk.Entry(bar,textvariable=self.day,width=13).pack(side='left')
+        self.search=tk.StringVar(); ttk.Entry(bar,textvariable=self.search,width=32).pack(side='left',padx=10); ttk.Label(bar,text='Поиск: место, ФИО, номер, компания').pack(side='left')
+        ttk.Button(bar,text='＋ Добавить заявку',command=lambda:RequestDialog(self,spot=1 if self.floor.get()!='−2 этаж' else 112)).pack(side='right')
+        legend=ttk.Frame(self,padding=(14,0,14,10)); legend.pack(fill='x')
+        for c,t in [('#238b62','Есть заявка'),('#d4a72c','Машина приехала'),('#bd4652','Конфликт')]: tk.Label(legend,text='  '+t+'  ',bg=c,fg='white',font=('Segoe UI',9,'bold'),padx=6,pady=4).pack(side='left',padx=(0,8))
+        body=ttk.Frame(self,padding=(12,0,12,12)); body.pack(fill='both',expand=True); self.canvas=tk.Canvas(body,bg='#111a25',highlightthickness=0)
+        sb=ttk.Scrollbar(body,orient='vertical',command=self.canvas.yview); self.canvas.configure(yscrollcommand=sb.set); sb.pack(side='right',fill='y'); self.canvas.pack(side='left',fill='both',expand=True)
+        self.gridframe=ttk.Frame(self.canvas,padding=10); self.win=self.canvas.create_window((0,0),window=self.gridframe,anchor='nw'); self.gridframe.bind('<Configure>',lambda e:self.canvas.configure(scrollregion=self.canvas.bbox('all'))); self.canvas.bind('<Configure>',lambda e:self.canvas.itemconfigure(self.win,width=e.width))
+        foot=ttk.Frame(self,padding=10); foot.pack(fill='x'); ttk.Button(foot,text='Справочная схема этажа',command=self.show_map).pack(side='left'); self.summary=ttk.Label(foot,text=''); self.summary.pack(side='right')
+        for v in (self.floor,self.day,self.search): v.trace_add('write',lambda *a:self.render())
+    def current(self):
+        try: return date.fromisoformat(self.day.get()).isoformat()
+        except Exception: return date.today().isoformat()
+    def active(self,r): return r.get('from','')<=self.current()<=r.get('to','')
+    def arrived(self,r): return self.current() in r.get('arrivedDates',[])
+    def refresh(self):
+        try:
+            self.requests=self.store.all(); self.conn_label.configure(text=('СЕРВЕР · '+self.host_info) if self.role=='host' else 'КЛИЕНТ · синхронизирован '+datetime.now().strftime('%H:%M:%S')); self.render()
+        except Exception: self.conn_label.configure(text='НЕТ СВЯЗИ С СЕРВЕРОМ')
+    def poll(self): self.refresh(); self.after(3500,self.poll)
+    def render(self):
+        if not hasattr(self,'gridframe'): return
+        for w in self.gridframe.winfo_children(): w.destroy()
+        groups={}; q=self.search.get().lower().strip()
+        for r in self.requests:
+            if not self.active(r): continue
+            n=int(r.get('spot',0)); f='−1 этаж' if n<=111 else '−2 этаж'
+            if self.floor.get()!='Все этажи' and self.floor.get()!=f: continue
+            if q and not any(q in str(r.get(k,'')).lower() for k in ('spot','person','plate','company')): continue
+            groups.setdefault(n,[]).append(r)
+        for col in range(6): self.gridframe.columnconfigure(col,weight=1)
+        if not groups:
+            ttk.Label(self.gridframe,text='На выбранную дату заявок не найдено.',font=('Segoe UI',14)).grid(row=0,column=0,sticky='w',pady=30); self.summary.configure(text='Мест с заявками: 0 · свободные места скрыты'); return
+        for i,(n,rs) in enumerate(sorted(groups.items())):
+            conflict=len(rs)>1; arrived=any(self.arrived(r) for r in rs); color='#bd4652' if conflict else '#d4a72c' if arrived else '#238b62'
+            txt=f'МЕСТО {n}\n'+('КОНФЛИКТ ЗАЯВОК' if conflict else 'МАШИНА ПРИЕХАЛА' if arrived else 'ЕСТЬ ЗАЯВКА')+'\n'+'\n'.join(r.get('person','')+' · '+r.get('plate','') for r in rs[:2])
+            tk.Button(self.gridframe,text=txt,bg=color,fg='white',activebackground=color,activeforeground='white',relief='flat',font=('Segoe UI',10,'bold'),justify='left',anchor='w',padx=12,pady=12,wraplength=180,command=lambda x=n,y=rs:self.details(x,y)).grid(row=i//6,column=i%6,sticky='nsew',padx=5,pady=5,ipadx=4,ipady=6)
+        self.summary.configure(text=f'Мест с заявками: {len(groups)} · заявок: {sum(map(len,groups.values()))} · свободные места скрыты')
+    def details(self,n,rs):
+        win=tk.Toplevel(self); win.title(f'Парковочное место {n}'); win.geometry('520x520'); frm=ttk.Frame(win,padding=16); frm.pack(fill='both',expand=True); ttk.Label(frm,text=f'Парковочное место {n}',style='Title.TLabel').pack(anchor='w',pady=(0,12))
+        for r in rs:
+            arrived=self.arrived(r); box=ttk.LabelFrame(frm,text='Заявка',padding=10); box.pack(fill='x',pady=5)
+            ttk.Label(box,text=f"{r.get('person')}\nКомпания: {r.get('company')}\nАвтомобиль: {r.get('car')}\nГосномер: {r.get('plate')}\nПериод: {r.get('from')} — {r.get('to')}\nСтатус: {'МАШИНА ПРИЕХАЛА' if arrived else 'ОЖИДАЕТСЯ'}",justify='left').pack(anchor='w')
+            row=ttk.Frame(box); row.pack(fill='x',pady=(8,0)); ttk.Button(row,text='Отметить приезд' if not arrived else 'Отменить приезд',command=lambda x=r:self.arrival(x,win)).pack(side='left'); ttk.Button(row,text='Изменить',command=lambda x=r:RequestDialog(self,x)).pack(side='left',padx=6)
+    def arrival(self,r,win):
+        d=self.current(); dates=r.setdefault('arrivedDates',[]); times=r.setdefault('arrivalTimes',{})
+        if d in dates: dates.remove(d); times.pop(d,None)
+        else: dates.append(d); times[d]=datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        try: self.store.save(r); win.destroy(); self.refresh()
+        except Exception as e: messagebox.showerror('Ошибка',str(e))
+    def show_map(self):
+        floor='-1' if self.floor.get()!='−2 этаж' else '-2'; path=os.path.join(ASSET_DIR,f'floor-minus{1 if floor=="-1" else 2}-reference.webp')
+        w=tk.Toplevel(self); w.title('Справочная схема · этаж '+floor); w.geometry('1000x760')
+        try:
+            from PIL import Image,ImageTk
+            im=Image.open(path); im.thumbnail((960,680)); photo=ImageTk.PhotoImage(im); lab=ttk.Label(w,image=photo); lab.image=photo; lab.pack(fill='both',expand=True)
+        except Exception as e: ttk.Label(w,text=f'Не удалось открыть схему: {e}').pack(padx=30,pady=30)
+
+def local_ip():
+    s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+    try: s.connect(('8.8.8.8',80)); ip=s.getsockname()[0]
+    except Exception: ip='127.0.0.1'
+    finally: s.close()
+    return ip
+
+def main():
+    root=tk.Tk(); root.withdraw(); choice=messagebox.askyesnocancel('Запуск Parking Manager','Да — главный компьютер (сервер).\nНет — второй компьютер (клиент).\nОтмена — выход.')
+    if choice is None: return
+    if choice:
+        store=Store(DB_PATH); key=secrets.token_urlsafe(8); server=ApiServer(store,key)
+        try: server.start()
+        except Exception as e: messagebox.showerror('Ошибка запуска сервера',str(e)); return
+        messagebox.showinfo('Главный компьютер запущен',f'Сервер запущен.\n\nАдрес: {local_ip()}\nПорт: {PORT}\nКод доступа: {key}\n\nРазрешите доступ в брандмауэре Windows.')
+        role='host'; info=f'{local_ip()}:{PORT}'
+    else:
+        cfg={}
+        if os.path.exists(CONFIG_PATH):
+            try:
+                with open(CONFIG_PATH,encoding='utf-8') as f: cfg=json.load(f)
+            except Exception: pass
+        host=simpledialog.askstring('Подключение','IP-адрес главного компьютера:',initialvalue=cfg.get('host',''))
+        if not host: return
+        key=simpledialog.askstring('Код доступа','Введите код доступа:',initialvalue=cfg.get('key',''))
+        if not key: return
+        try:
+            store=RemoteStore(host.strip(),key.strip()); store.all()
+            with open(CONFIG_PATH,'w',encoding='utf-8') as f: json.dump({'host':host.strip(),'key':key.strip()},f)
+        except Exception as e: messagebox.showerror('Ошибка подключения',f'{e}\nПроверьте IP, код и брандмауэр.'); return
+        role='client'; info=''
+    root.destroy(); App(store,role,info).mainloop()
+if __name__=='__main__': main()
