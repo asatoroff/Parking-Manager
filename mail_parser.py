@@ -111,6 +111,15 @@ def _year_hint(subject: str, plain: str, html: str, received: str = "") -> int:
         return date.today().year
 
 
+def _company_from_text(text: str) -> str:
+    # Common signature forms used by corporate parking requests.
+    m = re.search(r"(?im)^\\s*(?:АО|ООО|ПАО)\\s*[«\"]?([^\\n]+)", text)
+    if m:
+        return _clean(m.group(0))
+    m = re.search(r"(?im)^\\s*(Рекитт\\s+Бенкизер)(?:,|$)", text)
+    return _clean(m.group(1)) if m else ""
+
+
 def _vehicle_fields(cell: str) -> dict[str, str]:
     cell = _clean(cell)
     plate_match = PLATE_RE.search(cell.upper())
@@ -177,6 +186,7 @@ def parse_weekly_table(subject: str, plain: str, html: str, received: str = "") 
     if not parser.tables:
         return []
     year = _year_hint(subject, plain, html, received)
+    company = _company_from_text(plain + "\\n" + re.sub(r"<[^>]+>", " ", html))
     out = []
     for table in parser.tables:
         if not table:
@@ -207,7 +217,7 @@ def parse_weekly_table(subject: str, plain: str, html: str, received: str = "") 
                 if not fields["person"] and not fields["plate"]:
                     continue
                 out.append({"spot": spot, "from": day.isoformat(), "to": day.isoformat(),
-                            **fields, "company": "", "kind": "Табличная из письма"})
+                            **fields, "company": company, "kind": "Табличная из письма"})
     return out
 
 
