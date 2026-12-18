@@ -25,10 +25,13 @@ jobs:
       - name: Build standalone EXE
         shell: pwsh
         run: |
-          $pyArgs = @('--noconfirm','--clean','--onefile','--windowed','--name','ParkingManager','--collect-all','keyring')
-          if (Test-Path 'assets') { $pyArgs += @('--add-data','assets;assets') }
-          $pyArgs += 'parking_manager.py'
-          python -m PyInstaller @args
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path 'assets') {
+            python -m PyInstaller --noconfirm --clean --onefile --windowed --name ParkingManager --add-data "assets;assets" parking_manager.py
+          } else {
+            python -m PyInstaller --noconfirm --clean --onefile --windowed --name ParkingManager parking_manager.py
+          }
+          if (!(Test-Path 'dist/ParkingManager.exe')) { throw 'PyInstaller did not create dist/ParkingManager.exe' }
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
       - name: Build installer
