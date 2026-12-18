@@ -107,21 +107,21 @@ class App(tk.Tk):
     def __init__(self,store,role,host_info=''):
         super().__init__(); self.store=store; self.role=role; self.host_info=host_info; self.requests=[]
         self.title('Parking Manager · МФК «Россо Рива»'); self.geometry('1180x780'); self.minsize(850,600); self.configure(bg='#101720')
-        self.style=ttk.Style(self); self.style.theme_use('clam'); self.style.configure('.',font=('Segoe UI',10)); self.style.configure('TFrame',background='#17212e'); self.style.configure('TLabel',background='#17212e',foreground='#eaf0f7'); self.style.configure('TButton',padding=8); self.style.configure('Title.TLabel',font=('Segoe UI',17,'bold'))
+        self.style=ttk.Style(self); self.style.theme_use('clam'); self.style.configure('.',font=('Segoe UI',10)); self.style.configure('TFrame',background='#17212e'); self.style.configure('TLabel',background='#17212e',foreground='#eaf0f7'); self.style.configure('TButton',padding=8); self.style.configure('Title.TLabel',font=('Segoe UI',18,'bold')); self.style.configure('Section.TLabel',font=('Segoe UI',10,'bold'),foreground='#9fb3c8'); self.style.configure('Accent.TButton',padding=(12,9),font=('Segoe UI',10,'bold')); self.style.configure('TCombobox',padding=5)
         self.build(); self.refresh(); self.after(3500,self.poll)
     def build(self):
-        top=ttk.Frame(self,padding=12); top.pack(fill='x'); ttk.Label(top,text='PARKING MANAGER',style='Title.TLabel').pack(side='left'); ttk.Label(top,text='МФК «Россо Рива»').pack(side='left',padx=14)
-        self.conn_label=ttk.Label(top,text=('СЕРВЕР · '+self.host_info) if self.role=='host' else 'КЛИЕНТ · подключён'); self.conn_label.pack(side='right')
-        bar=ttk.Frame(self,padding=(12,0,12,10)); bar.pack(fill='x'); self.floor=tk.StringVar(value='Все этажи')
-        ttk.Label(bar,text='Этаж').pack(side='left'); ttk.Combobox(bar,textvariable=self.floor,values=['Все этажи','−1 этаж','−2 этаж'],state='readonly',width=13).pack(side='left',padx=6)
-        self.day=tk.StringVar(value=date.today().isoformat()); ttk.Label(bar,text='Дата').pack(side='left',padx=(14,4)); ttk.Entry(bar,textvariable=self.day,width=13).pack(side='left')
-        self.search=tk.StringVar(); ttk.Entry(bar,textvariable=self.search,width=25).pack(side='left',padx=10); ttk.Label(bar,text='Поиск').pack(side='left')
-        self.company_filter=tk.StringVar(value='Все компании'); ttk.Label(bar,text='Компания').pack(side='left',padx=(12,4)); self.company_combo=ttk.Combobox(bar,textvariable=self.company_filter,values=['Все компании'],state='readonly',width=24); self.company_combo.pack(side='left'); self.company_combo.bind('<<ComboboxSelected>>',lambda e:self.render())
-        ttk.Button(bar,text='＋ Добавить заявку',command=lambda:RequestDialog(self,spot=1 if self.floor.get()!='−2 этаж' else 112)).pack(side='right')
+        top=ttk.Frame(self,padding=(18,14,18,12)); top.pack(fill='x'); brand=ttk.Frame(top); brand.pack(side='left'); ttk.Label(brand,text='PARKING MANAGER',style='Title.TLabel').pack(anchor='w'); ttk.Label(brand,text='МФК «Россо Рива» · управление парковкой',style='Section.TLabel').pack(anchor='w',pady=(2,0))
+        self.conn_label=ttk.Label(top,text=('● СЕРВЕР · '+self.host_info) if self.role=='host' else '● КЛИЕНТ · подключён'); self.conn_label.pack(side='right',padx=8)
+        controls=ttk.Frame(self,padding=(18,4,18,12)); controls.pack(fill='x')
+        filters=ttk.LabelFrame(controls,text='Фильтры и поиск',padding=(10,8)); filters.pack(side='left',fill='x',expand=True)
+        self.floor=tk.StringVar(value='Все этажи'); ttk.Label(filters,text='Этаж').grid(row=0,column=0,sticky='w',padx=(0,5)); ttk.Combobox(filters,textvariable=self.floor,values=['Все этажи','−1 этаж','−2 этаж'],state='readonly',width=13).grid(row=0,column=1,sticky='w',padx=(0,14))
+        self.day=tk.StringVar(value=date.today().isoformat()); ttk.Label(filters,text='Дата').grid(row=0,column=2,sticky='w',padx=(0,5)); ttk.Entry(filters,textvariable=self.day,width=13).grid(row=0,column=3,sticky='w',padx=(0,14))
+        self.plate_search=tk.StringVar(); ttk.Label(filters,text='Госномер').grid(row=0,column=4,sticky='w',padx=(0,5)); plate_entry=ttk.Entry(filters,textvariable=self.plate_search,width=16); plate_entry.grid(row=0,column=5,sticky='w',padx=(0,12)); plate_entry.bind('<Escape>',lambda e:self.plate_search.set(''))
+        self.company_filter=tk.StringVar(value='Все компании'); ttk.Label(filters,text='Компания').grid(row=1,column=0,sticky='w',padx=(0,5),pady=(8,0)); self.company_combo=ttk.Combobox(filters,textvariable=self.company_filter,values=['Все компании'],state='readonly',width=25); self.company_combo.grid(row=1,column=1,columnspan=2,sticky='w',pady=(8,0)); self.company_combo.bind('<<ComboboxSelected>>',lambda e:self.render())
+        self.search=tk.StringVar(); ttk.Label(filters,text='ФИО / место').grid(row=1,column=3,sticky='e',padx=(8,5),pady=(8,0)); general_entry=ttk.Entry(filters,textvariable=self.search,width=24); general_entry.grid(row=1,column=4,columnspan=2,sticky='ew',pady=(8,0)); general_entry.bind('<Escape>',lambda e:self.search.set('')); filters.columnconfigure(5,weight=1)
+        actions=ttk.Frame(controls); actions.pack(side='right',padx=(12,0),fill='y'); ttk.Button(actions,text='＋ Добавить заявку',style='Accent.TButton',command=lambda:RequestDialog(self,spot=1 if self.floor.get()!='−2 этаж' else 112)).pack(fill='x',pady=(0,7))
         if self.role == 'host':
-            ttk.Button(bar,text='✉ Почта',command=self.mail_settings).pack(side='right',padx=8)
-            self.mail_check_button=ttk.Button(bar,text='↻ Проверить почту',command=self.mail_check_now)
-            self.mail_check_button.pack(side='right',padx=8)
+            self.mail_check_button=ttk.Button(actions,text='↻ Проверить почту',command=self.mail_check_now); self.mail_check_button.pack(fill='x',pady=(0,7)); ttk.Button(actions,text='✉ Настройки почты',command=self.mail_settings).pack(fill='x')
         legend=ttk.Frame(self,padding=(14,0,14,10)); legend.pack(fill='x')
         for c,t in [('#238b62','Есть заявка'),('#d4a72c','Машина приехала'),('#bd4652','Конфликт')]: tk.Label(legend,text='  '+t+'  ',bg=c,fg='white',font=('Segoe UI',9,'bold'),padx=6,pady=4).pack(side='left',padx=(0,8))
         body=ttk.Frame(self,padding=(12,0,12,12)); body.pack(fill='both',expand=True); self.canvas=tk.Canvas(body,bg='#111a25',highlightthickness=0)
@@ -131,7 +131,7 @@ class App(tk.Tk):
         self.mail_status=ttk.Label(foot,text='Почта: не настроена'); self.mail_status.pack(side='left',padx=14)
         self.mail_receiver = MailReceiver(self.store, CONFIG_PATH, self._mail_status) if self.role == 'host' else None
         if self.mail_receiver: self.after(5000, self.mail_tick)
-        for v in (self.floor,self.day,self.search,self.company_filter): v.trace_add('write',lambda *a:self.render())
+        for v in (self.floor,self.day,self.search,self.plate_search,self.company_filter): v.trace_add('write',lambda *a:self.render())
     def _mail_status(self, text):
         try: self.after(0, lambda: self.mail_status.configure(text='Почта: '+text))
         except Exception: pass
@@ -194,6 +194,11 @@ class App(tk.Tk):
         try: return date.fromisoformat(self.day.get()).isoformat()
         except Exception: return date.today().isoformat()
     def active(self,r): return r.get('from','')<=self.current()<=r.get('to','')
+    @staticmethod
+    def normalize_plate(value):
+        text=''.join(ch for ch in str(value).upper() if ch.isalnum())
+        # Поддержка визуально похожих латинских букв в российских госномерах.
+        return text.translate(str.maketrans({'A':'А','B':'В','C':'С','E':'Е','H':'Н','K':'К','M':'М','O':'О','P':'Р','T':'Т','X':'Х'}))
     def arrived(self,r): return self.current() in r.get('arrivedDates',[])
     def refresh(self):
         try:
@@ -203,12 +208,13 @@ class App(tk.Tk):
     def render(self):
         if not hasattr(self,'gridframe'): return
         for w in self.gridframe.winfo_children(): w.destroy()
-        groups={}; q=self.search.get().lower().strip()
+        groups={}; q=self.search.get().lower().strip(); plate_q=self.normalize_plate(self.plate_search.get())
         for r in self.requests:
             if not self.active(r): continue
             n=int(r.get('spot',0)); f='−1 этаж' if n<=111 else '−2 этаж'
             if self.floor.get()!='Все этажи' and self.floor.get()!=f: continue
             if q and not any(q in str(r.get(k,'')).lower() for k in ('spot','person','plate','company')): continue
+            if plate_q and plate_q not in self.normalize_plate(r.get('plate','')): continue
             selected_company=self.company_filter.get() if hasattr(self,'company_filter') else 'Все компании'
             if selected_company!='Все компании' and str(r.get('company','')).strip()!=selected_company: continue
             groups.setdefault(n,[]).append(r)
