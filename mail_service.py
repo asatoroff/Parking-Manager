@@ -80,6 +80,7 @@ class MailReceiver:
                     if not records:
                         ignored += 1
                         continue
+                    imported_this_message = 0
                     for record in records:
                         record["id"] = str(uuid.uuid4())
                         record["company"] = record.get("company") or company
@@ -96,7 +97,8 @@ class MailReceiver:
                             continue
                         self.store.save(record)
                         added += 1
-                    self.store.mark_mail_processed(uid_text, subject, sender_address, "imported" if added else "no_valid_rows")
+                        imported_this_message += 1
+                    self.store.mark_mail_processed(uid_text, subject, sender_address, "imported" if imported_this_message else "no_valid_rows")
                     conn.uid("store", uid, "+FLAGS", "(\\Seen)")
                 self.on_status(f"Почта проверена · добавлено заявок: {added}")
                 return {"added": added, "ignored": ignored, "message": "Проверка завершена"}
