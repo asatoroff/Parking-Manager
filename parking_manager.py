@@ -1,9 +1,10 @@
 import json, os, sys, uuid, socket, sqlite3, threading, urllib.request, secrets
 import keyring
 from mail_service import MailReceiver, SERVICE_NAME
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import tkinter as tk
+import calendar
 from tkinter import ttk, messagebox, simpledialog
 
 APP_DIR = os.path.dirname(os.path.abspath(sys.argv[0]))
@@ -25,6 +26,7 @@ class Store:
         with self.lock:
             self.conn.execute('CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY,payload TEXT NOT NULL)')
             self.conn.execute('CREATE TABLE IF NOT EXISTS mail_processed (uid TEXT PRIMARY KEY, subject TEXT, sender TEXT, status TEXT, processed_at TEXT)')
+            self.conn.execute('CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
             self.conn.commit()
     def all(self):
         with self.lock: rows=self.conn.execute('SELECT payload FROM requests').fetchall()
@@ -33,6 +35,28 @@ class Store:
         with self.lock: self.conn.execute('INSERT OR REPLACE INTO requests(id,payload) VALUES(?,?)',(item['id'],json.dumps(item,ensure_ascii=False))); self.conn.commit()
     def delete(self,rid):
         with self.lock: self.conn.execute('DELETE FROM requests WHERE id=?',(rid,)); self.conn.commit()
+    def get_meta(self, key):
+        with self.lock:
+            row=self.conn.execute('SELECT value FROM app_meta WHERE key=?',(key,)).fetchone()
+            return row[0] if row else None
+    def set_meta(self, key, value):
+        with self.lock:
+            self.conn.execute('INSERT OR REPLACE INTO app_meta(key,value) VALUES(?,?)',(key,str(value)))
+            self.conn.commit()
+    def prune_archive(self, months=3):
+        cutoff=(date.today()-timedelta(days=90)).isoformat()
+        with self.lock:
+            rows=self.conn.execute('SELECT id,payload FROM requests').fetchall()
+            expired=[]
+            for rid,payload in rows:
+                try:
+                    item=json.loads(payload)
+                    if item.get('to') and item.get('to') < cutoff: expired.append((rid,))
+                except Exception: continue
+            if expired: self.conn.executemany('DELETE FROM requests WHERE id=?',expired)
+            self.conn.execute('DELETE FROM mail_processed WHERE processed_at < ?',((datetime.now()-timedelta(days=90)).isoformat(timespec='seconds'),))
+            self.conn.commit()
+            return len(expired)
     def mail_processed(self, uid):
         with self.lock: return self.conn.execute('SELECT 1 FROM mail_processed WHERE uid=?',(str(uid),)).fetchone() is not None
     def mark_mail_processed(self, uid, subject, sender, status):
@@ -73,6 +97,41 @@ class RemoteStore:
     def save(self,item): self.call('/api/save',item)
     def delete(self,rid): self.call('/api/delete',{'id':rid})
 
+class CalendarPopup(tk.Toplevel):
+    def __init__(self, parent, variable):
+        super().__init__(parent)
+        self.variable=variable
+        try: selected=date.fromisoformat(variable.get())
+        except Exception: selected=date.today()
+        self.year,self.month=selected.year,selected.month
+        self.title('Выбор даты'); self.resizable(False,False); self.transient(parent); self.configure(bg='#f3f5f8'); self.grab_set()
+        outer=ttk.Frame(self,padding=12); outer.pack(fill='both',expand=True)
+        nav=ttk.Frame(outer); nav.pack(fill='x',pady=(0,8))
+        ttk.Button(nav,text='‹',width=3,command=lambda:self.shift(-1)).pack(side='left')
+        self.caption=ttk.Label(nav,text='',font=('Segoe UI',11,'bold')); self.caption.pack(side='left',expand=True)
+        ttk.Button(nav,text='›',width=3,command=lambda:self.shift(1)).pack(side='right')
+        self.days=ttk.Frame(outer); self.days.pack()
+        self.draw()
+    def shift(self,delta):
+        self.month+=delta
+        if self.month<1: self.month=12; self.year-=1
+        elif self.month>12: self.month=1; self.year+=1
+        self.draw()
+    def choose(self,day):
+        self.variable.set(date(self.year,self.month,day).isoformat()); self.destroy()
+    def draw(self):
+        for w in self.days.winfo_children(): w.destroy()
+        self.caption.configure(text=f'{calendar.month_name[self.month]} {self.year}')
+        for col,name in enumerate(('Пн','Вт','Ср','Чт','Пт','Сб','Вс')):
+            ttk.Label(self.days,text=name,width=4,anchor='center').grid(row=0,column=col,padx=1,pady=2)
+        for row,week in enumerate(calendar.monthcalendar(self.year,self.month),1):
+            for col,day in enumerate(week):
+                if day: ttk.Button(self.days,text=str(day),width=4,command=lambda d=day:self.choose(d)).grid(row=row,column=col,padx=1,pady=1)
+        ttk.Button(self.days,text='Сегодня',command=self.today).grid(row=7,column=0,columnspan=7,sticky='ew',pady=(7,0))
+    def today(self):
+        self.variable.set(date.today().isoformat()); self.destroy()
+
+
 class RequestDialog(tk.Toplevel):
     def __init__(self,app,item=None,spot=None):
         super().__init__(app); self.app=app; self.item=item or {}; self.title('Заявка на парковку'); self.geometry('500x700'); self.minsize(480,650); self.resizable(True,True); self.configure(bg='#f3f5f8'); self.transient(app); self.grab_set()
@@ -81,7 +140,8 @@ class RequestDialog(tk.Toplevel):
         for label,key in fields:
             ttk.Label(wrap,text=label).pack(anchor='w')
             default=spot if key=='spot' and spot else date.today().isoformat() if key in ('from','to') else ''
-            v=tk.StringVar(value=str(self.item.get(key,default))); ttk.Entry(wrap,textvariable=v).pack(fill='x',pady=(2,8)); self.vars[key]=v
+            v=tk.StringVar(value=str(self.item.get(key,default))); fieldrow=ttk.Frame(wrap); fieldrow.pack(fill='x',pady=(2,8)); ttk.Entry(fieldrow,textvariable=v).pack(side='left',fill='x',expand=True); self.vars[key]=v
+            if key in ('from','to'): ttk.Button(fieldrow,text='▦',width=3,command=lambda x=v:CalendarPopup(self,x)).pack(side='left',padx=(5,0))
         ttk.Label(wrap,text='Тип заявки').pack(anchor='w'); self.vars['kind']=tk.StringVar(value=self.item.get('kind','Ручная'))
         ttk.Combobox(wrap,textvariable=self.vars['kind'],values=['Ручная','Индивидуальная из письма','Табличная из письма'],state='readonly').pack(fill='x',pady=(2,12))
         row=ttk.Frame(wrap); row.pack(fill='x',pady=8); ttk.Button(row,text='Подтвердить',command=self.save).pack(side='left'); ttk.Button(row,text='Отмена',command=self.destroy).pack(side='left',padx=8)
@@ -106,6 +166,8 @@ class RequestDialog(tk.Toplevel):
 class App(tk.Tk):
     def __init__(self,store,role,host_info=''):
         super().__init__(); self.store=store; self.role=role; self.host_info=host_info; self.requests=[]
+        try: self.store.prune_archive(3)
+        except Exception: pass
         self.title('Parking Manager · МФК «Россо Рива»'); self.geometry('1180x780'); self.minsize(850,600); self.configure(bg='#f3f5f8')
         self.style=ttk.Style(self); self.style.theme_use('clam'); self.style.configure('.',font=('Segoe UI',10),background='#f3f5f8',foreground='#263445'); self.style.configure('TFrame',background='#f3f5f8'); self.style.configure('TLabel',background='#f3f5f8',foreground='#263445'); self.style.configure('TButton',padding=8,background='#ffffff',foreground='#263445',bordercolor='#dce2ea'); self.style.map('TButton',background=[('active','#eaf0f6')]); self.style.configure('Title.TLabel',font=('Segoe UI',19,'bold'),background='#f3f5f8',foreground='#1f2d3d'); self.style.configure('Section.TLabel',font=('Segoe UI',10),background='#f3f5f8',foreground='#718096'); self.style.configure('Accent.TButton',padding=(12,9),font=('Segoe UI',10,'bold'),background='#2563a6',foreground='#ffffff'); self.style.map('Accent.TButton',background=[('active','#1d4f86')],foreground=[('active','#ffffff')]); self.style.configure('TCombobox',padding=6,fieldbackground='#ffffff',background='#ffffff',foreground='#263445'); self.style.configure('TEntry',padding=6,fieldbackground='#ffffff',foreground='#263445'); self.style.configure('TLabelframe',background='#ffffff',bordercolor='#dce2ea',relief='solid'); self.style.configure('TLabelframe.Label',background='#ffffff',foreground='#526174',font=('Segoe UI',9,'bold')); self.style.configure('Treeview',background='#ffffff',fieldbackground='#ffffff',foreground='#263445'); self.style.configure('Vertical.TScrollbar',background='#e7ebf0',troughcolor='#f3f5f8')
         self.build(); self.refresh(); self.after(3500,self.poll)
@@ -115,7 +177,7 @@ class App(tk.Tk):
         controls=ttk.Frame(self,padding=(18,4,18,12)); controls.pack(fill='x')
         filters=ttk.LabelFrame(controls,text='Фильтры и поиск',padding=(10,8)); filters.pack(side='left',fill='x',expand=True)
         self.floor=tk.StringVar(value='Все этажи'); ttk.Label(filters,text='Этаж').grid(row=0,column=0,sticky='w',padx=(0,5)); ttk.Combobox(filters,textvariable=self.floor,values=['Все этажи','−1 этаж','−2 этаж'],state='readonly',width=13).grid(row=0,column=1,sticky='w',padx=(0,14))
-        self.day=tk.StringVar(value=date.today().isoformat()); ttk.Label(filters,text='Дата').grid(row=0,column=2,sticky='w',padx=(0,5)); ttk.Entry(filters,textvariable=self.day,width=13).grid(row=0,column=3,sticky='w',padx=(0,14))
+        self.day=tk.StringVar(value=date.today().isoformat()); ttk.Label(filters,text='Дата').grid(row=0,column=2,sticky='w',padx=(0,5)); ttk.Entry(filters,textvariable=self.day,width=13).grid(row=0,column=3,sticky='w'); ttk.Button(filters,text='▦',width=3,command=lambda:CalendarPopup(self,self.day)).grid(row=0,column=3,sticky='e',padx=(0,14))
         self.plate_search=tk.StringVar(); ttk.Label(filters,text='Госномер').grid(row=0,column=4,sticky='w',padx=(0,5)); plate_entry=ttk.Entry(filters,textvariable=self.plate_search,width=16); plate_entry.grid(row=0,column=5,sticky='w',padx=(0,12)); plate_entry.bind('<Escape>',lambda e:self.plate_search.set(''))
         self.company_filter=tk.StringVar(value='Все компании'); ttk.Label(filters,text='Компания').grid(row=1,column=0,sticky='w',padx=(0,5),pady=(8,0)); self.company_combo=ttk.Combobox(filters,textvariable=self.company_filter,values=['Все компании'],state='readonly',width=25); self.company_combo.grid(row=1,column=1,columnspan=2,sticky='w',pady=(8,0)); self.company_combo.bind('<<ComboboxSelected>>',lambda e:self.render())
         self.search=tk.StringVar(); ttk.Label(filters,text='ФИО / место').grid(row=1,column=3,sticky='e',padx=(8,5),pady=(8,0)); general_entry=ttk.Entry(filters,textvariable=self.search,width=24); general_entry.grid(row=1,column=4,columnspan=2,sticky='ew',pady=(8,0)); general_entry.bind('<Escape>',lambda e:self.search.set('')); filters.columnconfigure(5,weight=1)
