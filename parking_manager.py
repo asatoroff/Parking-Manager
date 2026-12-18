@@ -237,7 +237,7 @@ class App(tk.Tk):
             car=str(display.get('car','')).strip() or 'Автомобиль не указан'
             plate=str(display.get('plate','')).strip() or 'Номер не указан'
             for value in (company,car,plate):
-                label=tk.Label(card,text=value,bg=color,fg='#f3f6f8',font=('Segoe UI',9),anchor='w',justify='left')
+                label=tk.Label(card,text=value,bg=color,fg='#f3f6f8',font=('Segoe UI',9),anchor='w',justify='left',wraplength=166)
                 label.pack(fill='x',padx=12)
             if conflict:
                 badge=tk.Label(card,text='КОНФЛИКТ',bg=color,fg='#fff0f0',font=('Segoe UI',8,'bold'))
