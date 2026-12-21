@@ -44,6 +44,30 @@ class MailReceiver:
         except Exception:
             return {}
 
+    def _mailboxes(self, conn, preferred="INBOX"):
+        """Return every selectable IMAP folder, including nested folders."""
+        names = [preferred or "INBOX", "INBOX"]
+        typ, rows = conn.list()
+        if typ == "OK":
+            for row in rows or []:
+                if not row:
+                    continue
+                line = row.decode("utf-8", errors="replace") if isinstance(row, bytes) else str(row)
+                # IMAP LIST ends with the mailbox name, quoted or atom-form.
+                match = re.search(r'"((?:[^"\\\\]|\\\\.)*)"$', line)
+                if match:
+                    name = match.group(1).replace('\\"', '"').replace('\\\\', '\\')
+                else:
+                    parts = line.rsplit(" ", 1)
+                    name = parts[-1].strip('"') if len(parts) == 2 else ""
+                if name and not name.startswith("&"):
+                    names.append(name)
+        result = []
+        for name in names:
+            if name not in result:
+                result.append(name)
+        return result
+
     def check(self):
         if not self.lock.acquire(blocking=False):
             return {"added": 0, "message": "Проверка уже выполняется"}
@@ -56,86 +80,93 @@ class MailReceiver:
                 return {"added": 0, "message": "Почта не настроена"}
             host = cfg.get("imap_host", "imap.mail.ru")
             port = int(cfg.get("imap_port", 993))
-            mailbox = cfg.get("mailbox", "INBOX")
+            preferred = cfg.get("mailbox", "INBOX")
             self.on_status("Подключение к Mail.ru…")
-            conn = imaplib.IMAP4_SSL(host, port, timeout=20)
+            conn = imaplib.IMAP4_SSL(host, port, timeout=30)
             try:
                 conn.login(address, password)
-                typ, _ = conn.select(mailbox)
-                if typ != "OK":
-                    raise RuntimeError("Не удалось открыть папку " + mailbox)
-                backfill_done = self.store.get_meta("mail_backfill_30d_done") if hasattr(self.store, "get_meta") else "1"
-                # При первом подключении почты импортируем историю за последние 30 дней.
-                # В дальнейшем выполняем короткую ежедневную проверку.
-                since = (datetime.now() - timedelta(days=30)).strftime("%d-%b-%Y") if not backfill_done else datetime.now().strftime("%d-%b-%Y")
-                typ, data = conn.uid("search", None, "SINCE", since)
-                if typ != "OK":
-                    raise RuntimeError("Не удалось получить список писем")
-                added = 0
-                ignored = 0
-                for uid in (data[0] or b"").split():
-                    uid_text = uid.decode("ascii", errors="ignore")
-                    processed_before = self.store.mail_processed(uid_text)
-                    typ, fetched = conn.uid("fetch", uid, "(RFC822)")
-                    if typ != "OK" or not fetched or not isinstance(fetched[0], tuple):
+                mailboxes = self._mailboxes(conn, preferred)
+                since = (datetime.now() - timedelta(days=30)).strftime("%d-%b-%Y")
+                added = ignored = scanned = parsed = invalid = conflicts = 0
+                folder_errors = []
+                all_records = self.store.all()
+                for mailbox in mailboxes:
+                    typ, _ = conn.select(mailbox)
+                    if typ != "OK":
+                        folder_errors.append(mailbox)
                         continue
-                    msg = email.message_from_bytes(fetched[0][1])
-                    subject = decode_header(msg.get("Subject", ""))
-                    records = parse_message(msg)
-                    sender_name, sender_address = parseaddr(decode_header(msg.get("From", "")))
-                    domain = sender_address.rsplit("@", 1)[-1].lower() if "@" in sender_address else ""
-                    company_map = cfg.get("company_domains", {})
-                    company = company_map.get(domain, "")
-                    if not company:
-                        # The parser can obtain the organisation from the signature.
-                        company = next((r.get("company") for r in records if r.get("company")), "")
-                    if not records:
-                        ignored += 1
+                    typ, data = conn.uid("search", None, "SINCE", since)
+                    if typ != "OK":
+                        folder_errors.append(mailbox)
                         continue
-                    imported_this_message = 0
-                    existing = [x for x in self.store.all() if str(x.get("source_uid", "")) == uid_text]
-                    existing_keys = {(int(x.get("spot", 0) or 0), str(x.get("plate", "")).upper(), str(x.get("from", "")), str(x.get("to", ""))) for x in existing}
-                    for record in records:
-                        record["id"] = str(uuid.uuid4())
-                        record["company"] = record.get("company") or company
-                        record["source"] = "email"
-                        record["source_uid"] = uid_text
-                        record["source_subject"] = subject
-                        record["source_sender"] = sender_address
-                        record["created_at"] = datetime.now().isoformat(timespec="seconds")
-                        # Do not silently create incomplete or impossible records.
-                        spot = int(record.get("spot", 0))
-                        if not (1 <= spot <= 111 or 112 <= spot <= 256):
+                    for uid in (data[0] or b"").split():
+                        scanned += 1
+                        uid_text = uid.decode("ascii", errors="ignore")
+                        source_uid = mailbox + ":" + uid_text
+                        typ, fetched = conn.uid("fetch", uid, "(RFC822)")
+                        if typ != "OK" or not fetched or not isinstance(fetched[0], tuple):
                             continue
-                        if not record.get("plate"):
-                            continue
-                        dedupe_key = (spot, str(record.get("plate", "")).upper(), str(record.get("from", "")), str(record.get("to", "")))
-                        if dedupe_key in existing_keys:
-                            continue
-                        # Do not silently import a second overlapping vehicle reservation for the same spot.
-                        overlaps_existing = any(
-                            int(x.get('spot', 0) or 0) == spot
-                            and str(x.get('from', '')) <= str(record.get('to', ''))
-                            and str(x.get('to', '')) >= str(record.get('from', ''))
-                            and str(x.get('plate', '')).upper() != str(record.get('plate', '')).upper()
-                            and not x.get('closed_at')
-                            for x in self.store.all()
-                        )
-                        if overlaps_existing:
+                        msg = email.message_from_bytes(fetched[0][1])
+                        subject = decode_header(msg.get("Subject", ""))
+                        records = parse_message(msg)
+                        sender_name, sender_address = parseaddr(decode_header(msg.get("From", "")))
+                        domain = sender_address.rsplit("@", 1)[-1].lower() if "@" in sender_address else ""
+                        company_map = cfg.get("company_domains", {})
+                        company = company_map.get(domain, "")
+                        if not company:
+                            company = next((r.get("company") for r in records if r.get("company")), "")
+                        if not records:
                             ignored += 1
                             continue
-                        short_names = cfg.get('company_short_names', {})
-                        record['company_short'] = short_names.get(domain, '') or record.get('company_short', '')
-                        self.store.save(record)
-                        existing_keys.add(dedupe_key)
-                        added += 1
-                        imported_this_message += 1
-                    self.store.mark_mail_processed(uid_text, subject, sender_address, "imported" if imported_this_message or processed_before else "no_valid_rows")
-                    conn.uid("store", uid, "+FLAGS", "(\\Seen)")
-                if not backfill_done and hasattr(self.store, "set_meta"):
-                    self.store.set_meta("mail_backfill_30d_done", "1")
-                self.on_status(f"Почта проверена · добавлено заявок: {added}")
-                return {"added": added, "ignored": ignored, "message": "Проверка завершена", "backfill": not bool(backfill_done)}
+                        parsed += len(records)
+                        existing = [x for x in all_records if str(x.get("source_uid", "")) in (uid_text, source_uid)]
+                        existing_keys = {(int(x.get("spot", 0) or 0), str(x.get("plate", "")).upper(), str(x.get("from", "")), str(x.get("to", ""))) for x in existing}
+                        imported_this_message = 0
+                        for record in records:
+                            record["id"] = str(uuid.uuid4())
+                            record["company"] = record.get("company") or company
+                            record["source"] = "email"
+                            record["source_uid"] = source_uid
+                            record["source_subject"] = subject
+                            record["source_sender"] = sender_address
+                            record["created_at"] = datetime.now().isoformat(timespec="seconds")
+                            try:
+                                spot = int(record.get("spot", 0) or 0)
+                            except (TypeError, ValueError):
+                                spot = 0
+                            if not (1 <= spot <= 256) or not record.get("plate"):
+                                invalid += 1
+                                continue
+                            dedupe_key = (spot, str(record.get("plate", "")).upper(), str(record.get("from", "")), str(record.get("to", "")))
+                            if dedupe_key in existing_keys:
+                                continue
+                            overlap = any(
+                                int(x.get("spot", 0) or 0) == spot
+                                and str(x.get("from", "")) <= str(record.get("to", ""))
+                                and str(x.get("to", "")) >= str(record.get("from", ""))
+                                and str(x.get("plate", "")).upper() != str(record.get("plate", "")).upper()
+                                and not x.get("closed_at")
+                                for x in all_records
+                            )
+                            if overlap:
+                                conflicts += 1
+                                continue
+                            short_names = cfg.get("company_short_names", {})
+                            record["company_short"] = short_names.get(domain, "") or record.get("company_short", "")
+                            self.store.save(record)
+                            all_records.append(record)
+                            existing_keys.add(dedupe_key)
+                            added += 1
+                            imported_this_message += 1
+                        # Mark only messages that yielded valid rows or were parsed but duplicate/conflicting.
+                        if imported_this_message or records:
+                            self.store.mark_mail_processed(source_uid, subject, sender_address,
+                                "imported" if imported_this_message else "parsed_no_new_rows")
+                            conn.uid("store", uid, "+FLAGS", "(\\\\Seen)")
+                self.on_status(f"Почта проверена: папок {len(mailboxes)}, писем {scanned}, разобрано строк {parsed}, добавлено {added}, пропущено {invalid}, конфликтов {conflicts}")
+                return {"added": added, "ignored": ignored, "invalid": invalid, "conflicts": conflicts,
+                        "scanned": scanned, "parsed": parsed, "folders": len(mailboxes),
+                        "folder_errors": folder_errors, "message": "Проверка завершена"}
             finally:
                 try:
                     conn.logout()
