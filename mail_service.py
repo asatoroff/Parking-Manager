@@ -13,6 +13,15 @@ from email.utils import parseaddr
 import keyring
 from mail_parser import parse_message
 
+
+def configure_mail_keyring():
+    """Use Windows Credential Manager explicitly in packaged and source builds."""
+    if os.name == "nt":
+        from keyring.backends.Windows import WinVaultKeyring
+        keyring.set_keyring(WinVaultKeyring())
+    return keyring.get_keyring()
+
+
 SERVICE_NAME = "ParkingManager.Mail.ru"
 
 
@@ -41,6 +50,7 @@ class MailReceiver:
         try:
             cfg = self._config()
             address = cfg.get("mail_address", "").strip()
+            configure_mail_keyring()
             password = keyring.get_password(SERVICE_NAME, address) if address else None
             if not address or not password:
                 return {"added": 0, "message": "Почта не настроена"}
