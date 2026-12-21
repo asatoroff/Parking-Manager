@@ -163,7 +163,7 @@ class MailReceiver:
                         if imported_this_message or records:
                             self.store.mark_mail_processed(source_uid, subject, sender_address,
                                 "imported" if imported_this_message else "parsed_no_new_rows")
-                            conn.uid("store", uid, "+FLAGS", "(\\\\Seen)")
+                            conn.uid("store", uid, "+FLAGS", "(\\Seen)")
                 self.on_status(f"Почта проверена: папок {len(mailboxes)}, писем {scanned}, разобрано строк {parsed}, добавлено {added}, пропущено {invalid}, конфликтов {conflicts}")
                 return {"added": added, "ignored": ignored, "invalid": invalid, "conflicts": conflicts,
                         "scanned": scanned, "parsed": parsed, "folders": len(mailboxes),
