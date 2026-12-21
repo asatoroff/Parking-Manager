@@ -149,9 +149,14 @@ class MailReceiver:
                                 and not x.get("closed_at")
                                 for x in all_records
                             )
+                            is_change_notice = record.get("kind") == "Изменение из письма"
                             if overlap:
                                 conflicts += 1
-                                continue
+                                # Keep explicit change notices visible instead of silently
+                                # discarding them; the tile will be marked as a conflict
+                                # until the operator resolves the previous booking.
+                                if not is_change_notice:
+                                    continue
                             short_names = cfg.get("company_short_names", {})
                             record["company_short"] = short_names.get(domain, "") or record.get("company_short", "")
                             self.store.save(record)
