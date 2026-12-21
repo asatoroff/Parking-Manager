@@ -141,6 +141,51 @@ def parse_individual(subject: str, plain: str, html: str = "", received: str = "
     text = re.sub(r"<[^>]+>", " ", html) if html else plain
     text = _clean(re.sub(r"&nbsp;|&#160;", " ", text, flags=re.I))
     year = _year_hint(subject, plain, html, received)
+
+    # Change notices from Reckitt: one parking place can be booked on several
+    # non-consecutive dates, e.g. "месту № 242 на 22.12.2026, 24.12.2026, 25.12.2026".
+    change_match = re.search(
+        r"изменени[ея].*?парковочн(?:ому месту|ое место)\s*№?\s*(\d{1,3})\s+на\s+(.+?)(?:[.]\s*Парковочное место|$)",
+        text, re.I
+    )
+    if change_match:
+        spot = int(change_match.group(1))
+        if not 1 <= spot <= 256:
+            return []
+        date_tokens = re.findall(r"(?<!\d)(\d{1,2})[.]\s*(\d{1,2})[.]\s*(20\d{2})(?!\d)", change_match.group(2))
+        dates = []
+        for day, month, date_year in date_tokens:
+            try:
+                parsed = date(int(date_year), int(month), int(day))
+                if parsed not in dates:
+                    dates.append(parsed)
+            except ValueError:
+                continue
+        if not dates:
+            return []
+        occupant_match = re.search(
+            r"Парковочное место\s+займ[её]т\s+(.+?)(?:,\s*машина\s*:|$)",
+            text, re.I
+        )
+        person = _clean(occupant_match.group(1)) if occupant_match else ""
+        plate_match = PLATE_RE.search(text.upper())
+        if not plate_match:
+            return []
+        plate = re.sub(r"\s+", "", plate_match.group(0)).upper()
+        vehicle_tail = text[plate_match.end():]
+        vehicle_tail = re.split(r"[.!?\\n]", vehicle_tail, maxsplit=1)[0]
+        car = _clean(vehicle_tail)
+        if car.lower().startswith("хэндэ"):
+            car = "Hyundai " + car[len("хэндэ"):].strip()
+        elif car.lower().startswith("хендай"):
+            car = "Hyundai " + car[len("хендай"):].strip()
+        company = _company_from_text(text)
+        return [
+            {"spot": spot, "from": day.isoformat(), "to": day.isoformat(),
+             "person": person, "company": company, "plate": plate,
+             "car": car, "kind": "Изменение из письма"}
+            for day in dates
+        ]
     # Дата заявки должна быть явно указана в письме. Дата получения письма
     # не является датой парковки: иначе старые письма массово попадали бы на сегодня.
     date_text = subject + " " + text
