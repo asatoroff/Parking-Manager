@@ -1,6 +1,6 @@
 import json, os, sys, uuid, socket, sqlite3, threading, urllib.request, urllib.error, secrets, subprocess, tempfile
 import keyring
-from mail_service import MailReceiver, SERVICE_NAME
+from mail_service import MailReceiver, SERVICE_NAME, configure_mail_keyring
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import tkinter as tk
@@ -235,7 +235,12 @@ class App(tk.Tk):
             except ValueError: messagebox.showerror('Почта','Порт должен быть числом.'); return
             cfg.update(mail_address=address,imap_host=vars['imap_host'].get().strip() or 'imap.mail.ru',imap_port=port,mailbox=vars['mailbox'].get().strip() or 'INBOX')
             try:
-                if password: keyring.set_password(SERVICE_NAME,address,password)
+                if password:
+                    configure_mail_keyring()
+                    keyring.set_password(SERVICE_NAME,address,password)
+                    saved_password = keyring.get_password(SERVICE_NAME,address)
+                    if saved_password != password:
+                        raise RuntimeError("Windows не подтвердил сохранение пароля в хранилище учётных данных.")
                 with open(CONFIG_PATH,'w',encoding='utf-8') as f: json.dump(cfg,f,ensure_ascii=False,indent=2)
                 win.destroy(); self._mail_status('настроена · проверка каждые 2 минуты'); self.mail_check_now()
             except Exception as e: messagebox.showerror('Почта',str(e))
