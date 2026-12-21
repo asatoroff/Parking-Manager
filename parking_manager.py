@@ -105,37 +105,87 @@ class RemoteStore:
 class CalendarPopup(tk.Toplevel):
     def __init__(self, parent, variable):
         super().__init__(parent)
-        self.variable=variable
-        try: selected=date.fromisoformat(variable.get())
-        except Exception: selected=date.today()
-        self.year,self.month=selected.year,selected.month
-        self.title('Выбор даты'); self.resizable(False,False); self.transient(parent); self.configure(bg='#f3f5f8'); self.grab_set()
-        outer=ttk.Frame(self,padding=12); outer.pack(fill='both',expand=True)
-        nav=ttk.Frame(outer); nav.pack(fill='x',pady=(0,8))
-        ttk.Button(nav,text='‹',width=3,command=lambda:self.shift(-1)).pack(side='left')
-        self.caption=ttk.Label(nav,text='',font=('Segoe UI',11,'bold')); self.caption.pack(side='left',expand=True)
-        ttk.Button(nav,text='›',width=3,command=lambda:self.shift(1)).pack(side='right')
-        self.days=ttk.Frame(outer); self.days.pack()
+        self.variable = variable
+        try:
+            selected = date.fromisoformat(variable.get())
+        except Exception:
+            selected = date.today()
+        self.year, self.month = selected.year, selected.month
+        self.title("Выбор даты")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.configure(bg="#f3f5f8")
+        self.grab_set()
+        outer = ttk.Frame(self, padding=7)
+        outer.pack(fill="both", expand=True)
+        nav = ttk.Frame(outer)
+        nav.pack(fill="x", pady=(0, 4))
+        ttk.Button(nav, text="‹", width=2, command=lambda: self.shift(-1)).pack(side="left")
+        self.caption = ttk.Label(nav, text="", font=("Segoe UI", 9, "bold"))
+        self.caption.pack(side="left", expand=True)
+        ttk.Button(nav, text="›", width=2, command=lambda: self.shift(1)).pack(side="right")
+        self.days = ttk.Frame(outer)
+        self.days.pack()
         self.draw()
-    def shift(self,delta):
-        self.month+=delta
-        if self.month<1: self.month=12; self.year-=1
-        elif self.month>12: self.month=1; self.year+=1
+
+    def shift(self, delta):
+        self.month += delta
+        if self.month < 1:
+            self.month, self.year = 12, self.year - 1
+        elif self.month > 12:
+            self.month, self.year = 1, self.year + 1
         self.draw()
-    def choose(self,day):
-        self.variable.set(date(self.year,self.month,day).isoformat()); self.destroy()
+
+    def choose(self, day):
+        self.variable.set(date(self.year, self.month, day).isoformat())
+        self.destroy()
+
     def draw(self):
-        for w in self.days.winfo_children(): w.destroy()
-        month_names=('','Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь')
-        self.caption.configure(text=f'{month_names[self.month]} {self.year}')
-        for col,name in enumerate(('Пн','Вт','Ср','Чт','Пт','Сб','Вс')):
-            ttk.Label(self.days,text=name,width=4,anchor='center').grid(row=0,column=col,padx=1,pady=2)
-        for row,week in enumerate(calendar.monthcalendar(self.year,self.month),1):
-            for col,day in enumerate(week):
-                if day: ttk.Button(self.days,text=str(day),width=4,command=lambda d=day:self.choose(d)).grid(row=row,column=col,padx=1,pady=1)
-        ttk.Button(self.days,text='Сегодня',command=self.today).grid(row=7,column=0,columnspan=7,sticky='ew',pady=(7,0))
+        for widget in self.days.winfo_children():
+            widget.destroy()
+        month_names = ("", "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+                       "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь")
+        today = date.today()
+        self.caption.configure(text=f"{month_names[self.month]} {self.year}")
+        for col, name in enumerate(("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")):
+            weekend = col >= 5
+            tk.Label(
+                self.days, text=name, width=3, anchor="center",
+                bg="#fce8e8" if weekend else "#e8edf3",
+                fg="#a33b45" if weekend else "#526174",
+                font=("Segoe UI", 8, "bold"), padx=0, pady=2
+            ).grid(row=0, column=col, padx=1, pady=1, sticky="nsew")
+        for row, week in enumerate(calendar.monthcalendar(self.year, self.month), 1):
+            for col, day in enumerate(week):
+                if not day:
+                    tk.Label(self.days, text="", width=3, bg="#f3f5f8").grid(
+                        row=row, column=col, padx=1, pady=1
+                    )
+                    continue
+                is_today = (self.year, self.month, day) == (today.year, today.month, today.day)
+                weekend = col >= 5
+                bg = "#2563a6" if is_today else "#fce8e8" if weekend else "#ffffff"
+                fg = "#ffffff" if is_today else "#a33b45" if weekend else "#263445"
+                button = tk.Button(
+                    self.days, text=str(day), width=3, height=1,
+                    font=("Segoe UI", 8, "bold" if is_today else "normal"),
+                    bg=bg, fg=fg, activebackground="#d8e8f8",
+                    activeforeground="#1f2d3d", relief="flat",
+                    bd=0, highlightthickness=1,
+                    highlightbackground="#d7dee8", highlightcolor="#2563a6",
+                    padx=0, pady=2, cursor="hand2",
+                    command=lambda d=day: self.choose(d)
+                )
+                button.grid(row=row, column=col, padx=1, pady=1)
+        tk.Button(
+            self.days, text="Сегодня", font=("Segoe UI", 8, "bold"),
+            bg="#e8edf3", fg="#2563a6", relief="flat", bd=0,
+            padx=5, pady=3, cursor="hand2", command=self.today
+        ).grid(row=7, column=0, columnspan=7, sticky="ew", pady=(4, 0))
+
     def today(self):
-        self.variable.set(date.today().isoformat()); self.destroy()
+        self.variable.set(date.today().isoformat())
+        self.destroy()
 
 
 class RequestDialog(tk.Toplevel):
