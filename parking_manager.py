@@ -515,10 +515,25 @@ def main():
     root=tk.Tk(); root.withdraw(); choice=messagebox.askyesnocancel('Запуск Parking Manager','Да — главный компьютер (сервер).\nНет — второй компьютер (клиент).\nОтмена — выход.')
     if choice is None: return
     if choice:
-        store=Store(DB_PATH); key=secrets.token_urlsafe(8); server=ApiServer(store,key)
+        cfg={}
+        if os.path.exists(CONFIG_PATH):
+            try:
+                with open(CONFIG_PATH,encoding='utf-8') as f: cfg=json.load(f)
+            except Exception: cfg={}
+        key=str(cfg.get('server_access_key','')).strip()
+        if not key:
+            key=secrets.token_urlsafe(24)
+            cfg['server_access_key']=key
+            try:
+                os.makedirs(os.path.dirname(CONFIG_PATH),exist_ok=True)
+                with open(CONFIG_PATH,'w',encoding='utf-8') as f: json.dump(cfg,f,ensure_ascii=False,indent=2)
+            except Exception as e:
+                messagebox.showerror('Ошибка сохранения кода доступа',f'Не удалось сохранить постоянный код доступа: {e}')
+                return
+        store=Store(DB_PATH); server=ApiServer(store,key)
         try: server.start()
         except Exception as e: messagebox.showerror('Ошибка запуска сервера',str(e)); return
-        messagebox.showinfo('Главный компьютер запущен',f'Сервер запущен.\n\nАдрес: {local_ip()}\nПорт: {PORT}\nКод доступа: {key}\n\nРазрешите доступ в брандмауэре Windows.')
+        messagebox.showinfo('Главный компьютер запущен',f'Сервер запущен.\n\nАдрес: {local_ip()}\nПорт: {PORT}\nКод доступа: {key}\n\nКод не меняется при перезапуске программы.\nРазрешите доступ в брандмауэре Windows.')
         role='host'; info=f'{local_ip()}:{PORT}'
     else:
         cfg={}
@@ -532,7 +547,8 @@ def main():
         if not key: return
         try:
             store=RemoteStore(host.strip(),key.strip()); store.all()
-            with open(CONFIG_PATH,'w',encoding='utf-8') as f: json.dump({'host':host.strip(),'key':key.strip()},f)
+            cfg.update(host=host.strip(),key=key.strip())
+            with open(CONFIG_PATH,'w',encoding='utf-8') as f: json.dump(cfg,f,ensure_ascii=False,indent=2)
         except Exception as e: messagebox.showerror('Ошибка подключения',f'{e}\nПроверьте IP, код и брандмауэр.'); return
         role='client'; info=''
     root.destroy(); App(store,role,info).mainloop()
