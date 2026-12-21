@@ -287,8 +287,35 @@ class App(tk.Tk):
     def arrived(self,r): return self.current() in r.get('arrivedDates',[])
     def refresh(self):
         try:
-            self.requests=self.store.all(); companies=sorted({str(r.get('company','')).strip() for r in self.requests if str(r.get('company','')).strip()},key=str.casefold); values=['Все компании']+companies; current=self.company_filter.get() if hasattr(self,'company_filter') else 'Все компании'; self.company_combo.configure(values=values); self.company_filter.set(current if current in values else 'Все компании'); self.conn_label.configure(text=('СЕРВЕР · '+self.host_info) if self.role=='host' else 'КЛИЕНТ · синхронизирован '+datetime.now().strftime('%H:%M:%S')); self.render()
-        except Exception: self.conn_label.configure(text='НЕТ СВЯЗИ С СЕРВЕРОМ')
+            new_requests = self.store.all()
+            old_signature = getattr(self, "_requests_signature", None)
+            new_signature = json.dumps(new_requests, ensure_ascii=False, sort_keys=True, default=str)
+            data_changed = new_signature != old_signature
+            self.requests = new_requests
+            self._requests_signature = new_signature
+
+            companies = sorted(
+                {str(r.get("company", "")).strip() for r in self.requests if str(r.get("company", "")).strip()},
+                key=str.casefold
+            )
+            values = ["Все компании"] + companies
+            current = self.company_filter.get() if hasattr(self, "company_filter") else "Все компании"
+            if tuple(self.company_combo.cget("values")) != tuple(values):
+                self.company_combo.configure(values=values)
+            if current not in values:
+                self.company_filter.set("Все компании")
+
+            self.conn_label.configure(
+                text=("СЕРВЕР · " + self.host_info)
+                if self.role == "host"
+                else "КЛИЕНТ · подключён"
+            )
+            # Do not destroy/recreate parking tiles on every network poll.
+            # Re-render only when database contents actually changed.
+            if data_changed:
+                self.render()
+        except Exception:
+            self.conn_label.configure(text="НЕТ СВЯЗИ С СЕРВЕРОМ")
     def poll(self): self.refresh(); self.after(3500,self.poll)
     def render(self):
         if not hasattr(self,'gridframe'): return
