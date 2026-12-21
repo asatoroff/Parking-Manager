@@ -13,6 +13,7 @@ import re
 from datetime import date, timedelta
 from html.parser import HTMLParser
 from email.message import Message
+from email.header import decode_header, make_header
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -233,8 +234,15 @@ def parse_weekly_table(subject: str, plain: str, html: str, received: str = "") 
     return out
 
 
+
+def _decode_mime_header(value: str) -> str:
+    try:
+        return str(make_header(decode_header(value or "")))
+    except Exception:
+        return value or ""
+
 def parse_message(msg: Message) -> list[dict[str, Any]]:
-    subject = _clean(str(msg.get("Subject", "")))
+    subject = _clean(_decode_mime_header(str(msg.get("Subject", ""))))
     received = str(msg.get("Date", ""))
     plain, html = message_bodies(msg)
     weekly = parse_weekly_table(subject, plain, html, received)
