@@ -87,7 +87,7 @@ def message_bodies(msg: Message) -> tuple[str, str]:
 
 def _date_from_header(text: str, year: int) -> date | None:
     s = _clean(text).lower().replace(".", " ")
-    m = re.search(r"(\d{1,2})\s+([а-яё]{3,})", s)
+    m = re.search(r"(\d{1,2})\s+([a-zа-яё]{3,})", s)
     if not m:
         m = re.search(r"(\d{1,2})\s*[./-]\s*(\d{1,2})", s)
         if m:
