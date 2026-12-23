@@ -186,6 +186,40 @@ def parse_individual(subject: str, plain: str, html: str = "", received: str = "
              "car": car, "kind": "Изменение из письма"}
             for day in dates
         ]
+    # Guest passes from OKB and similar senders list several separate
+    # arrival dates and use the label "Марка и номер машины".
+    if re.search(r"Дата\\s+заезда", text, re.I) or re.search(r"Марка\\s+и\\s+номер\\s+машины", text, re.I):
+        date_tokens = re.findall(r"(?<!\\d)(\\d{1,2})[.]\\s*(\\d{1,2})[.]\\s*(20\\d{2})(?!\\d)", text)
+        dates = []
+        for day, month, date_year in date_tokens:
+            try:
+                parsed = date(int(date_year), int(month), int(day))
+                if parsed not in dates:
+                    dates.append(parsed)
+            except ValueError:
+                continue
+        spot_match = re.search(r"Парковочное\\s+место\\s*:\\s*№?\\s*(\\d{1,3})", text, re.I)
+        plate_match = PLATE_RE.search(text.upper())
+        if not dates or not spot_match or not plate_match:
+            return []
+        spot = int(spot_match.group(1))
+        if not 1 <= spot <= 256:
+            return []
+        plate = re.sub(r"\\s+", "", plate_match.group(0)).upper()
+        car_match = re.search(
+            r"Марка\\s+и\\s+номер\\s+машины\\s*(.+?)(?=" + r"[А-ЯЁA-Z]\\s*\\d{3}\\s*[А-ЯЁA-Z]{2}\\s*\\d{2,3})",
+            text, re.I
+        )
+        car = _clean(car_match.group(1)) if car_match else ""
+        person_match = re.search(r"С\\s+уважением,?\\s*(.+?)(?=Секретарь|Должность|Тел\\.|$)", text, re.I)
+        person = _clean(person_match.group(1)) if person_match else ""
+        company = "АО ОКБ" if re.search(r"АО\\s+ОКБ", subject, re.I) else _company_from_text(text)
+        return [
+            {"spot": spot, "from": day.isoformat(), "to": day.isoformat(),
+             "person": person, "company": company, "plate": plate,
+             "car": car, "kind": "Индивидуальная из письма"}
+            for day in dates
+        ]
     # Дата заявки должна быть явно указана в письме. Дата получения письма
     # не является датой парковки: иначе старые письма массово попадали бы на сегодня.
     date_text = subject + " " + text
