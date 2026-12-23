@@ -196,12 +196,61 @@ class RequestDialog(tk.Toplevel):
         for label,key in fields:
             ttk.Label(wrap,text=label).pack(anchor='w')
             default=spot if key=='spot' and spot else date.today().isoformat() if key in ('from','to') else ''
-            v=tk.StringVar(value=str(self.item.get(key,default))); fieldrow=ttk.Frame(wrap); fieldrow.pack(fill='x',pady=(2,8)); ttk.Entry(fieldrow,textvariable=v).pack(side='left',fill='x',expand=True); self.vars[key]=v
+            v=tk.StringVar(value=str(self.item.get(key,default))); fieldrow=ttk.Frame(wrap); fieldrow.pack(fill='x',pady=(2,8)); entry=ttk.Entry(fieldrow,textvariable=v); entry.pack(side='left',fill='x',expand=True); self._bind_clipboard(entry); self.vars[key]=v
             if key in ('from','to'): ttk.Button(fieldrow,text='▦',width=3,command=lambda x=v:CalendarPopup(self,x)).pack(side='left',padx=(5,0))
         ttk.Label(wrap,text='Тип заявки').pack(anchor='w'); self.vars['kind']=tk.StringVar(value=self.item.get('kind','Ручная'))
         ttk.Combobox(wrap,textvariable=self.vars['kind'],values=['Ручная','Индивидуальная из письма','Табличная из письма'],state='readonly').pack(fill='x',pady=(2,12))
         row=ttk.Frame(wrap); row.pack(fill='x',pady=8); ttk.Button(row,text='Подтвердить',command=self.save).pack(side='left'); ttk.Button(row,text='Отмена',command=self.destroy).pack(side='left',padx=8)
         if item: ttk.Button(row,text='Удалить',command=self.delete).pack(side='right')
+    @staticmethod
+    def _bind_clipboard(widget):
+        def paste(event=None):
+            try:
+                value = widget.clipboard_get()
+                try:
+                    start = widget.index("sel.first")
+                    end = widget.index("sel.last")
+                    widget.delete(start, end)
+                    widget.insert(start, value)
+                except tk.TclError:
+                    widget.insert("insert", value)
+                return "break"
+            except tk.TclError:
+                widget.bell()
+                return "break"
+
+        def copy(event=None):
+            try:
+                value = widget.selection_get()
+                widget.clipboard_clear()
+                widget.clipboard_append(value)
+            except tk.TclError:
+                pass
+            return "break"
+
+        def cut(event=None):
+            copy()
+            try:
+                widget.delete("sel.first", "sel.last")
+            except tk.TclError:
+                pass
+            return "break"
+
+        def select_all(event=None):
+            widget.selection_range(0, "end")
+            widget.icursor("end")
+            return "break"
+
+        widget.bind("<Control-v>", paste)
+        widget.bind("<Control-V>", paste)
+        widget.bind("<Shift-Insert>", paste)
+        widget.bind("<Control-c>", copy)
+        widget.bind("<Control-C>", copy)
+        widget.bind("<Control-x>", cut)
+        widget.bind("<Control-X>", cut)
+        widget.bind("<Control-a>", select_all)
+        widget.bind("<Control-A>", select_all)
+
     def save(self):
         try: spot=int(self.vars['spot'].get()); start=date.fromisoformat(self.vars['from'].get().strip()); end=date.fromisoformat(self.vars['to'].get().strip())
         except Exception: messagebox.showerror('Ошибка','Проверьте номер места и даты в формате ГГГГ-ММ-ДД.'); return
